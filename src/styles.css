@@ -81,6 +81,11 @@
   --color-paper: var(--paper);
   --color-arrow: var(--arrow);
   --color-arrow-active: var(--arrow-active);
+  --color-provider: var(--provider);
+  --color-provider-foreground: var(--provider-foreground);
+  --color-provider-border: var(--provider-border);
+  --color-apple: var(--apple);
+  --color-apple-foreground: var(--apple-foreground);
 }
 
 :root {
@@ -105,6 +110,11 @@
   --sage: oklch(0.7 0.03 200);
   --arrow: oklch(0.7 0.03 200 / 55%);
   --arrow-active: oklch(0.66 0.11 75);
+  --provider: #ffffff;
+  --provider-foreground: #1f1f1f;
+  --provider-border: #747775;
+  --apple: #000000;
+  --apple-foreground: #ffffff;
   --destructive: oklch(0.55 0.17 27);
   --destructive-foreground: oklch(0.98 0 0);
   --border: oklch(0.88 0.012 88);
