@@ -1,0 +1,130 @@
+import { useState } from "react";
+import { ArrowRightToLine, ChevronDown, ChevronsDownUp, ChevronsUpDown, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import type { Piece, Profile } from "@/lib/data";
+import { fmtDuration } from "@/lib/timeline";
+import { PieceDetails } from "./PieceDetails";
+
+type Props = {
+  performer: Profile;
+  pieces: Piece[];
+  canEdit: boolean;
+  canProgram: boolean;
+  usedIds: Set<string>;
+  hovered: string | null;
+  setHovered: (id: string | null) => void;
+  onAdd: () => void;
+  onEdit: (p: Piece) => void;
+  onDelete: (p: Piece) => void;
+  onToProgram: (p: Piece) => void;
+};
+
+export function PerformerList(props: Props) {
+  const { performer, pieces, canEdit, canProgram, usedIds, hovered, setHovered } = props;
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const allOpen = pieces.length > 0 && pieces.every((p) => open.has(p.id));
+  const total = pieces.reduce((s, p) => s + p.duration_sec, 0);
+
+  const toggle = (id: string) =>
+    setOpen((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+
+  return (
+    <section className="rounded-2xl border bg-paper p-4 shadow-soft">
+      <header className="mb-3 flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="truncate text-xl leading-tight">{performer.display_name || performer.email}</h2>
+          <p className="text-xs text-muted-foreground">
+            {pieces.length} piece{pieces.length === 1 ? "" : "s"} · {fmtDuration(total)}
+          </p>
+        </div>
+        <div className="flex shrink-0 gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            title={allOpen ? "Collapse all" : "Expand all"}
+            onClick={() => setOpen(allOpen ? new Set() : new Set(pieces.map((p) => p.id)))}
+          >
+            {allOpen ? <ChevronsDownUp /> : <ChevronsUpDown />}
+          </Button>
+          {canEdit && (
+            <Button variant="ghost" size="icon" title="Add a piece" onClick={props.onAdd}>
+              <Plus />
+            </Button>
+          )}
+        </div>
+      </header>
+      {pieces.length === 0 && (
+        <p className="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+          No pieces yet.
+        </p>
+      )}
+      <ul className="space-y-2">
+        {pieces.map((p) => {
+          const isOpen = open.has(p.id);
+          const dim = hovered !== null && hovered !== p.id;
+          return (
+            <li
+              key={p.id}
+              data-src={p.id}
+              onMouseEnter={() => setHovered(p.id)}
+              onMouseLeave={() => setHovered(null)}
+              className={cn(
+                "rounded-xl border bg-card px-3 py-2 transition-all",
+                hovered === p.id && "border-gold ring-1 ring-gold",
+                dim && "opacity-45",
+                usedIds.has(p.id) && "border-l-4 border-l-sage",
+              )}
+            >
+              <div className="flex items-center gap-2">
+                <button
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  onClick={() => toggle(p.id)}
+                >
+                  <ChevronDown className={cn("size-4 shrink-0 transition-transform", !isOpen && "-rotate-90")} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{p.title || "Untitled"}</span>
+                  </span>
+                  {p.taught_by_alexandra && (
+                    <Sparkles className="size-3.5 shrink-0 text-gold" aria-label="Taught by Alexandra" />
+                  )}
+                  <span className="shrink-0 text-sm tabular-nums text-muted-foreground">{fmtDuration(p.duration_sec)}</span>
+                </button>
+                {canEdit && (
+                  <Button variant="ghost" size="icon" className="size-7" title="Edit" onClick={() => props.onEdit(p)}>
+                    <Pencil />
+                  </Button>
+                )}
+                {canProgram && (
+                  <Button variant="ghost" size="icon" className="size-7" title="Add to program" onClick={() => props.onToProgram(p)}>
+                    <ArrowRightToLine />
+                  </Button>
+                )}
+              </div>
+              {isOpen && (
+                <>
+                  <PieceDetails piece={p} />
+                  {p.taught_by_alexandra && (
+                    <p className="mt-2 text-xs font-medium text-gold-foreground">✦ Taught by Alexandra</p>
+                  )}
+                  {canEdit && (
+                    <div className="mt-2 flex justify-end">
+                      <Button variant="ghost" size="sm" className="text-destructive" onClick={() => props.onDelete(p)}>
+                        <Trash2 /> Remove piece
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
