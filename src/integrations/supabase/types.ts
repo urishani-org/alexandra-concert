@@ -14,16 +14,198 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      concert_settings: {
+        Row: {
+          changeover_sec: number
+          id: number
+          opening_announcement: string
+          opening_sec: number
+          start_time: string
+        }
+        Insert: {
+          changeover_sec?: number
+          id?: number
+          opening_announcement?: string
+          opening_sec?: number
+          start_time?: string
+        }
+        Update: {
+          changeover_sec?: number
+          id?: number
+          opening_announcement?: string
+          opening_sec?: number
+          start_time?: string
+        }
+        Relationships: []
+      }
+      invites: {
+        Row: {
+          created_at: string
+          email: string
+          role: Database["public"]["Enums"]["app_role"]
+        }
+        Insert: {
+          created_at?: string
+          email: string
+          role?: Database["public"]["Enums"]["app_role"]
+        }
+        Update: {
+          created_at?: string
+          email?: string
+          role?: Database["public"]["Enums"]["app_role"]
+        }
+        Relationships: []
+      }
+      pieces: {
+        Row: {
+          announce_sec: number
+          announcement: string
+          applause_sec: number
+          audio_path: string | null
+          composer: string
+          created_at: string
+          duration_sec: number
+          id: string
+          links: string[]
+          owner_id: string
+          position: number
+          taught_by_alexandra: boolean
+          title: string
+        }
+        Insert: {
+          announce_sec?: number
+          announcement?: string
+          applause_sec?: number
+          audio_path?: string | null
+          composer?: string
+          created_at?: string
+          duration_sec?: number
+          id?: string
+          links?: string[]
+          owner_id: string
+          position?: number
+          taught_by_alexandra?: boolean
+          title?: string
+        }
+        Update: {
+          announce_sec?: number
+          announcement?: string
+          applause_sec?: number
+          audio_path?: string | null
+          composer?: string
+          created_at?: string
+          duration_sec?: number
+          id?: string
+          links?: string[]
+          owner_id?: string
+          position?: number
+          taught_by_alexandra?: boolean
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pieces_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      profiles: {
+        Row: {
+          avatar_url: string | null
+          created_at: string
+          display_name: string | null
+          email: string | null
+          id: string
+        }
+        Insert: {
+          avatar_url?: string | null
+          created_at?: string
+          display_name?: string | null
+          email?: string | null
+          id: string
+        }
+        Update: {
+          avatar_url?: string | null
+          created_at?: string
+          display_name?: string | null
+          email?: string | null
+          id?: string
+        }
+        Relationships: []
+      }
+      program_items: {
+        Row: {
+          break_minutes: number
+          created_at: string
+          id: string
+          kind: string
+          piece_id: string | null
+          position: number
+        }
+        Insert: {
+          break_minutes?: number
+          created_at?: string
+          id?: string
+          kind?: string
+          piece_id?: string | null
+          position?: number
+        }
+        Update: {
+          break_minutes?: number
+          created_at?: string
+          id?: string
+          kind?: string
+          piece_id?: string | null
+          position?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "program_items_piece_id_fkey"
+            columns: ["piece_id"]
+            isOneToOne: false
+            referencedRelation: "pieces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      user_roles: {
+        Row: {
+          id: string
+          role: Database["public"]["Enums"]["app_role"]
+          user_id: string
+        }
+        Insert: {
+          id?: string
+          role: Database["public"]["Enums"]["app_role"]
+          user_id: string
+        }
+        Update: {
+          id?: string
+          role?: Database["public"]["Enums"]["app_role"]
+          user_id?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      can_manage: { Args: { _user_id: string }; Returns: boolean }
+      has_role: {
+        Args: {
+          _role: Database["public"]["Enums"]["app_role"]
+          _user_id: string
+        }
+        Returns: boolean
+      }
+      is_member: { Args: { _user_id: string }; Returns: boolean }
     }
     Enums: {
-      [_ in never]: never
+      app_role: "admin" | "manager" | "performer" | "announcer"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -150,6 +332,8 @@ export type CompositeTypes<
 
 export const Constants = {
   public: {
-    Enums: {},
+    Enums: {
+      app_role: ["admin", "manager", "performer", "announcer"],
+    },
   },
 } as const
