@@ -5,7 +5,7 @@ import { ArrowLeft, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { LanguageToggle } from "@/components/concert/LanguageToggle";
-import { AiAssist } from "@/components/concert/AiAssist";
+import { AiField } from "@/components/concert/AiAssist";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -115,10 +115,7 @@ function AdminPage() {
         <h2 className="text-xl">{t("inviteTitle")}</h2>
         <p className="text-sm text-muted-foreground">{t("inviteHelp")}</p>
         <div className="mt-3 grid gap-2">
-          <div className="flex items-center gap-2">
-            <Input className="min-w-0 flex-1" placeholder={t("personPlaceholder")} aria-label={t("personName")} value={name} onChange={(event) => setName(event.target.value)} />
-            <AiAssist value={name} onChange={setName} purpose="person" />
-          </div>
+          <AiField value={name} onChange={setName} purpose="person" placeholder={t("personPlaceholder")} ariaLabel={t("personName")} />
           <Input placeholder={t("emailPlaceholder")} value={email} onChange={(event) => setEmail(event.target.value)} />
           <div className="flex flex-wrap gap-3">
             {ASSIGNABLE_ROLES.map((role) => (

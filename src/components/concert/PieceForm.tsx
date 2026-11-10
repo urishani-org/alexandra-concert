@@ -8,10 +8,9 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import type { Piece } from "@/lib/data";
 import { fmtDuration, parseDuration } from "@/lib/timeline";
-import { AiAssist } from "./AiAssist";
+import { AiField } from "./AiAssist";
 
 type Props = {
   open: boolean;
@@ -174,17 +173,23 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
           <DialogTitle className="font-display text-2xl">{piece ? t("editPiece") : t("newPiece")}</DialogTitle>
         </DialogHeader>
         <div className="grid gap-4">
-          <Field
-            label={t("pieceName")}
-            ai={<AiAssist value={title} onChange={setTitle} purpose="piece" lookup="piece" lookupHint={composer} />}
-          >
-            <Input value={title} onChange={(event) => { setTitle(event.target.value); setReview(null); }} />
+          <Field label={t("pieceName")}>
+            <AiField
+              value={title}
+              onChange={(next) => { setTitle(next); setReview(null); }}
+              purpose="piece"
+              lookup="piece"
+              lookupHint={composer}
+            />
           </Field>
-          <Field
-            label={t("composer")}
-            ai={<AiAssist value={composer} onChange={setComposer} purpose="composer" lookup="composer" lookupHint={title} />}
-          >
-            <Input value={composer} onChange={(event) => { setComposer(event.target.value); setReview(null); }} />
+          <Field label={t("composer")}>
+            <AiField
+              value={composer}
+              onChange={(next) => { setComposer(next); setReview(null); }}
+              purpose="composer"
+              lookup="composer"
+              lookupHint={title}
+            />
           </Field>
           <div className="grid grid-cols-3 gap-3">
             <Field label={t("playing")}>
@@ -197,11 +202,19 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
               <Input value={applause} onChange={(event) => setApplause(event.target.value)} />
             </Field>
           </div>
-          <Field label={t("announceText")} ai={<AiAssist value={announcement} onChange={setAnnouncement} purpose="announcement" />}>
-            <Textarea rows={4} value={announcement} onChange={(event) => setAnnouncement(event.target.value)} />
+          <Field label={t("announceText")}>
+            <AiField
+              multiline
+              rows={4}
+              value={announcement}
+              onChange={setAnnouncement}
+              purpose="announcement"
+              allowOriginal
+              originalContext={[title, composer].filter(Boolean).join(" — ")}
+            />
           </Field>
-          <Field label={t("links")} ai={<AiAssist value={links} onChange={setLinks} purpose="links" />}>
-            <Textarea rows={3} placeholder={t("linksPlaceholder")} value={links} onChange={(event) => setLinks(event.target.value)} />
+          <Field label={t("links")}>
+            <AiField multiline rows={3} placeholder={t("linksPlaceholder")} value={links} onChange={setLinks} purpose="links" />
           </Field>
           <Field label={t("audio")}>
             <Input type="file" accept="audio/*,.wav,.mp3,.m4a" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
@@ -252,13 +265,10 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
   );
 }
 
-function Field({ label, children, ai }: { label: string; children: ReactNode; ai?: ReactNode }) {
+function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid gap-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <Label className="text-xs text-muted-foreground">{label}</Label>
-        {ai}
-      </div>
+      <Label className="text-xs text-muted-foreground">{label}</Label>
       {children}
     </div>
   );

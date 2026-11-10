@@ -6,9 +6,16 @@ import { isPermutation } from "@/lib/roles";
 const language = z.enum(["en", "he"]);
 
 const AssistInput = z.object({
-  text: z.string().trim().min(1).max(8000),
-  level: z.enum(["words", "syntax", "style"]),
-  purpose: z.enum(["piece", "composer", "announcement", "links", "opening", "person", "version"]),
+  text: z.string().min(1).max(8000),
+  level: z.enum(["spelling", "syntax", "style"]),
+  purpose: z.enum(["announcement", "links", "opening", "person", "version"]),
+  language,
+});
+
+const DraftInput = z.object({
+  purpose: z.enum(["announcement", "opening"]),
+  notes: z.string().max(8000),
+  context: z.string().max(400).optional(),
   language,
 });
 
@@ -34,7 +41,10 @@ const OrderInput = z.object({
   language,
 });
 
-export type AssistResult = { ok: true; text: string } | { ok: false; error: string };
+export type AssistResult =
+  | { ok: true; edits: { start: number; end: number; replacement: string }[] }
+  | { ok: false; error: string };
+export type DraftResult = { ok: true; text: string } | { ok: false; error: string };
 export type NameResult =
   | { ok: true; found: boolean; canonical: string | null; note: string }
   | { ok: false; error: string };
@@ -51,7 +61,7 @@ function friendlyStatus(status: number): "busy" | "unavailable" {
   return "unavailable";
 }
 
-async function complete(system: string, user: string, temperature: number): Promise<{ text: string } | { error: "busy" | "unavailable" | "empty" | "unconfigured" }> {
+async function complete(system: string, user: string, temperature: number): Promise<{ text: string } | { error: "busy" | "unavailable" | "empty" | "unconfigured" | "unmarked" }> {
   const key = process.env["LOVABLE_API_KEY"];
   if (!key) return { error: "unconfigured" };
   const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
@@ -76,7 +86,7 @@ async function complete(system: string, user: string, temperature: number): Prom
   return { text: text.trim() };
 }
 
-function errorText(kind: "busy" | "unavailable" | "empty" | "unconfigured", language: "en" | "he"): string {
+function errorText(kind: "busy" | "unavailable" | "empty" | "unconfigured" | "unmarked", language: "en" | "he"): string {
   const he = language === "he";
   if (kind === "busy") return he ? "העוזר עמוס. נסו שוב בעוד רגע." : "The assistant is busy. Try again in a moment.";
   if (kind === "empty") return he ? "העוזר החזיר תשובה ריקה." : "The assistant returned an empty answer.";
@@ -85,23 +95,22 @@ function errorText(kind: "busy" | "unavailable" | "empty" | "unconfigured", lang
       ? "עזרת הכתיבה עדיין לא מחוברת. צריך את מפתח הבינה של Lovable בשרת."
       : "Writing help is not connected yet. The Lovable AI key is missing on the server.";
   }
+  if (kind === "unmarked") return he ? "לא הצלחנו לסמן את השינויים. נסו שוב." : "The changes could not be marked. Try again.";
   return he ? "עזרת הכתיבה אינה זמינה כרגע." : "Writing help is unavailable right now.";
 }
 
-const LEVEL: Record<"words" | "syntax" | "style", string> = {
-  words: "Improve word choice only. Keep the structure and the meaning. Change as little as possible.",
-  syntax: "Fix grammar, agreement, and sentence structure. Keep the meaning and the writer's voice.",
-  style: "Rewrite in a warm, clear voice for a printed concert program at a memorial concert. Keep every fact. Do not invent names, works, or dates.",
+const LEVEL: Record<"spelling" | "syntax" | "style", string> = {
+  spelling: "Mark only spelling mistakes and typos. Do not change wording, grammar, or style.",
+  syntax: "Mark only grammar, agreement, and sentence structure. Do not restyle, and do not change wording that is already grammatical.",
+  style: "Mark only passages whose tone could be warmer and clearer for a spoken concert text. Keep every fact. Do not invent names, works, or dates. Leave suitable passages unmarked.",
 };
 
 const PURPOSE: Record<z.infer<typeof AssistInput>["purpose"], string> = {
-  piece: "This is the title of one concert piece. Return a single line.",
-  composer: "This is a composer's name. Return a single line.",
   announcement: "This is the text spoken before one piece.",
-  links: "These are recording links, one per line. Do not invent URLs. You may remove blank lines and fix words around a link.",
+  links: "These are recording links, one per line. Do not invent or alter URLs. You may mark only the words around a link.",
   opening: "This is the announcer's opening speech for the whole concert.",
-  person: "This is a person's name. Return a single line. Do not invent a different person.",
-  version: "This is a short name for one version of the concert program. Return a single line.",
+  person: "This is a person's name. Do not replace them with a different person.",
+  version: "This is a short name for one version of the concert program.",
 };
 
 function languageName(language: "en" | "he"): string {
@@ -119,14 +128,42 @@ export const assistText = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<AssistResult> => {
     const result = await complete(
       [
-        "You help people write a concert program.",
+        "You mark small corrections in text for a concert program.",
         LEVEL[data.level],
         PURPOSE[data.purpose],
-        "Keep the language of the user's text. If they wrote Hebrew, answer in Hebrew. If they wrote English, answer in English.",
-        "Return only the revised text. No title, no quotes, no explanation.",
+        "Return the user's text exactly, with nothing added before or after it.",
+        "Wrap only a span that should change as ⟦original|replacement⟧.",
+        "The original side must be copied character for character from the user, including spaces.",
+        "Leave every other character untouched. If nothing should change, return the text with no marks.",
+        "Do not rewrite the whole text. Do not add a title, quotes, or an explanation.",
+        "Keep the language of the user's text.",
       ].join(" "),
       data.text,
-      data.level === "style" ? 0.5 : 0.2,
+      data.level === "style" ? 0.3 : 0.1,
+    );
+    if ("error" in result) return { ok: false, error: errorText(result.error, data.language) };
+    const { parseMarkedText } = await import("@/lib/text-edits");
+    const edits = parseMarkedText(data.text, result.text.trim());
+    if (!edits) return { ok: false, error: errorText("unmarked", data.language) };
+    return { ok: true, edits: edits.map(({ start, end, replacement }) => ({ start, end, replacement })) };
+  });
+
+export const draftSpokenText = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => parse(DraftInput, input))
+  .handler(async ({ data }): Promise<DraftResult> => {
+    const result = await complete(
+      [
+        data.purpose === "opening"
+          ? "Write original opening words for a memorial concert."
+          : "Write original words to speak before one piece in a memorial concert.",
+        "The words should be warm, short, and speakable. Do not invent biographical facts, dates, or quotations.",
+        "If notes are provided, you may use them, but write original speech rather than copying them.",
+        `Write in ${languageName(data.language)}.`,
+        "Return only the speech. No title and no explanation.",
+      ].join(" "),
+      JSON.stringify({ notes: data.notes, context: data.context ?? "" }),
+      0.6,
     );
     if ("error" in result) return { ok: false, error: errorText(result.error, data.language) };
     return { ok: true, text: result.text.replace(/^["«]|["»]$/g, "").trim() };

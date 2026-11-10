@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { AiAssist } from "@/components/concert/AiAssist";
+import { AiField } from "@/components/concert/AiAssist";
 import { useI18n } from "@/lib/i18n";
 import { fill } from "@/lib/messages";
 import { canDiscardVersion } from "@/lib/roles";
@@ -122,17 +122,18 @@ export function ProgramVersionBar({
       )}
 
       {creating ? (
-        <div className="mt-3 flex items-center gap-2">
-          <Input
+        <div className="mt-3 flex items-start gap-2">
+          <AiField
+            className="min-w-0 flex-1"
             value={name}
             placeholder={t("versionPlaceholder")}
-            aria-label={t("versionName")}
-            onChange={(event) => setName(event.target.value)}
+            ariaLabel={t("versionName")}
+            purpose="version"
+            onChange={setName}
             onKeyDown={(event) => {
               if (event.key === "Enter") void create();
             }}
           />
-          <AiAssist value={name} onChange={setName} purpose="version" />
           <Button type="button" size="sm" disabled={busy || !name.trim()} onClick={create}>
             {t("createVersion")}
           </Button>

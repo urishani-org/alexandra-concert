@@ -4,7 +4,6 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import type { Piece, ProgramItem, Profile, Settings } from "@/lib/data";
 import { clockAt, computeTimeline, fmtDuration, parseDuration } from "@/lib/timeline";
@@ -13,7 +12,7 @@ import { writeProgram } from "@/lib/concert.functions";
 import { useI18n } from "@/lib/i18n";
 import { fill, programPieceCount } from "@/lib/messages";
 import { isPermutation } from "@/lib/roles";
-import { AiAssist } from "./AiAssist";
+import { AiField } from "./AiAssist";
 import { PieceDetails } from "./PieceDetails";
 import { ProgramVersionBar } from "./ProgramVersionBar";
 import type { VersionFile, VersionIndex } from "@/lib/program-versions";
@@ -244,11 +243,7 @@ export function ProgramColumn({
         </div>
         {editingOpening ? (
           <div className="mt-2 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">{t("openingWords")}</span>
-              <AiAssist value={opening} onChange={setOpening} purpose="opening" />
-            </div>
-            <Textarea rows={5} value={opening} onChange={(event) => setOpening(event.target.value)} />
+            <AiField multiline rows={5} value={opening} onChange={setOpening} purpose="opening" allowOriginal />
             <div className="flex justify-end">
               <Button size="sm" onClick={saveOpening}>{t("save")}</Button>
             </div>
