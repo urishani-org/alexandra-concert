@@ -28,3 +28,9 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+- Access is role-based via `public.user_roles` (admin/manager/performer/announcer); a signed-in user with no role sees a waiting screen. Why: the admin controls who plans the concert.
+- New users get roles from `public.invites` (matched by email in a signup trigger). Why: OAuth-only sign-in, no admin user-creation UI needed.
+- Concert timing logic lives in `src/lib/timeline.ts` with tests in `src/test/timeline.test.ts`. Why: one place for duration math.
+- Audio files live in the private `audio` storage bucket and play through signed URLs. Why: recordings are members-only.
