@@ -42,7 +42,7 @@ function AdminPage() {
     const e = email.trim().toLowerCase();
     if (!/^\S+@\S+\.\S+$/.test(e)) { toast.error("Enter a valid email"); return; }
     const { error } = await supabase.from("invites").upsert({ email: e, role });
-    if (error) return toast.error(error.message);
+    if (error) { toast.error(error.message); return; }
     setEmail("");
     refresh("invites", "roles");
   }

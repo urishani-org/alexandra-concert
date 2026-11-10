@@ -33,10 +33,11 @@ export function parseDuration(text: string): number | null {
   const t = text.trim();
   if (!t) return 0;
   if (!/^\d+(:\d{1,2}){0,2}$/.test(t)) return null;
-  const parts = t.split(":").map(Number) as [number, number, number];
-  if (parts.length === 1) return parts[0] * 60;
-  if (parts.length === 2) return parts[0] * 60 + parts[1];
-  return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  const parts = t.split(":").map(Number);
+  const [x = 0, y = 0, z = 0] = parts;
+  if (parts.length === 1) return x * 60;
+  if (parts.length === 2) return x * 60 + y;
+  return x * 3600 + y * 60 + z;
 }
 
 export function clockAt(start: string, offsetSec: number): string {
