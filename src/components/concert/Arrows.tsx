@@ -19,7 +19,7 @@ export function Arrows({ container, hovered, deps }: { container: RefObject<HTML
         if (window.innerWidth < 1024) return setPaths([]);
         const out: Path[] = [];
         root.querySelectorAll<HTMLElement>("[data-dst-item]").forEach((dst) => {
-          const pid = dst.dataset.dstPiece!;
+          const pid = dst.dataset["dstPiece"]!;
           const src = root.querySelector<HTMLElement>(`[data-src="${pid}"]`);
           if (!src) return;
           const a = src.getBoundingClientRect();
@@ -31,7 +31,7 @@ export function Arrows({ container, hovered, deps }: { container: RefObject<HTML
           const ey = b.top + b.height / 2 - base.top;
           const dx = Math.max(40, Math.abs(ex - sx) * 0.5) * (fromLeft ? 1 : -1);
           out.push({
-            key: dst.dataset.dstItem!,
+            key: dst.dataset["dstItem"]!,
             piece: pid,
             d: `M ${sx} ${sy} C ${sx + dx} ${sy}, ${ex - dx} ${ey}, ${ex} ${ey}`,
           });

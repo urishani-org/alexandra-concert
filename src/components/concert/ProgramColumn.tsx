@@ -41,7 +41,7 @@ export function ProgramColumn({ items, pieces, profiles, settings, canManage, ca
     const j = idx + dir;
     if (j < 0 || j >= items.length) return;
     const next = [...items];
-    [next[idx], next[j]] = [next[j], next[idx]];
+    [next[idx], next[j]] = [next[j]!, next[idx]!];
     await Promise.all(next.map((it, i) => supabase.from("program_items").update({ position: i }).eq("id", it.id)));
     refresh("program");
   }
