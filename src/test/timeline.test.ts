@@ -17,8 +17,8 @@ describe("timeline", () => {
       120,
       45,
     );
-    expect(rows[0].startSec).toBe(120);
-    expect(rows[1].startSec).toBe(120 + 350 + 45);
+    expect(rows[0]!.startSec).toBe(120);
+    expect(rows[1]!.startSec).toBe(120 + 350 + 45);
     expect(totalSec).toBe(120 + 350 + 45 + 290);
   });
 

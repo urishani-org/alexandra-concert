@@ -40,7 +40,7 @@ function AdminPage() {
 
   async function invite() {
     const e = email.trim().toLowerCase();
-    if (!/^\S+@\S+\.\S+$/.test(e)) return toast.error("Enter a valid email");
+    if (!/^\S+@\S+\.\S+$/.test(e)) { toast.error("Enter a valid email"); return; }
     const { error } = await supabase.from("invites").upsert({ email: e, role });
     if (error) return toast.error(error.message);
     setEmail("");

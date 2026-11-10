@@ -49,8 +49,8 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
     const d = parseDuration(duration);
     const a = parseDuration(announceT);
     const ap = parseDuration(applause);
-    if (!title.trim()) return toast.error("Please give the piece a name.");
-    if (d === null || a === null || ap === null) return toast.error("Times must look like 4:30.");
+    if (!title.trim()) { toast.error("Please give the piece a name."); return; }
+    if (d === null || a === null || ap === null) { toast.error("Times must look like 4:30."); return; }
     setSaving(true);
     try {
       let audio_path = removeAudio ? null : (piece?.audio_path ?? null);
