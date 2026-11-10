@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronsDownUp, ChevronsUpDown, Coffee, Pencil, Sparkles, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronsDownUp, ChevronsUpDown, Coffee, Pencil, Sparkles, WandSparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import type { Piece, ProgramItem, Profile, Settings } from "@/lib/data";
 import { clockAt, computeTimeline, fmtDuration, parseDuration } from "@/lib/timeline";
+import { suggestProgramOrder } from "@/lib/ai.functions";
+import { writeProgram } from "@/lib/concert.functions";
+import { useI18n } from "@/lib/i18n";
+import { fill, programPieceCount } from "@/lib/messages";
+import { isPermutation } from "@/lib/roles";
+import { AiAssist } from "./AiAssist";
 import { PieceDetails } from "./PieceDetails";
+import { ProgramVersionBar } from "./ProgramVersionBar";
+import type { VersionFile, VersionIndex } from "@/lib/program-versions";
 
 type Props = {
   items: ProgramItem[];
@@ -20,21 +28,94 @@ type Props = {
   hovered: string | null;
   setHovered: (id: string | null) => void;
   refresh: (...k: string[]) => void;
+  onItems?: ((next: ProgramItem[]) => Promise<void>) | undefined;
+  openingText?: string | undefined;
+  onSaveOpening?: ((text: string) => Promise<void>) | undefined;
+  versions?: VersionIndex;
+  activeVersion?: VersionFile | null;
+  userId?: string;
+  isAdmin?: boolean;
+  onCreateVersion?: (name: string) => Promise<void>;
+  onSelectVersion?: (id: string) => Promise<void>;
+  onRenameVersion?: (name: string) => Promise<void>;
+  onDiscardVersion?: (id: string) => Promise<void>;
+  serverWrites?: boolean;
 };
 
-export function ProgramColumn({ items, pieces, profiles, settings, canManage, canAnnounce, hovered, setHovered, refresh }: Props) {
+export function ProgramColumn({
+  items,
+  pieces,
+  profiles,
+  settings,
+  canManage,
+  canAnnounce,
+  hovered,
+  setHovered,
+  refresh,
+  onItems,
+  openingText,
+  onSaveOpening,
+  versions,
+  activeVersion,
+  userId,
+  isAdmin,
+  onCreateVersion,
+  onSelectVersion,
+  onRenameVersion,
+  onDiscardVersion,
+  serverWrites,
+}: Props) {
+  const { lang, t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const [editingOpening, setEditingOpening] = useState(false);
-  const [opening, setOpening] = useState(settings.opening_announcement);
-  useEffect(() => setOpening(settings.opening_announcement), [settings.opening_announcement]);
+  const sourceOpening = openingText ?? settings.opening_announcement;
+  const [opening, setOpening] = useState(sourceOpening);
+  const [suggestion, setSuggestion] = useState<{ order: string[]; reason: string } | null>(null);
+  const [suggesting, setSuggesting] = useState(false);
+  useEffect(() => {
+    if (!editingOpening) setOpening(sourceOpening);
+  }, [sourceOpening, editingOpening]);
 
   const { rows, totalSec } = computeTimeline(items, pieces, settings.opening_sec, settings.changeover_sec);
-  const rowById = new Map(rows.map((r) => [r.itemId, r]));
+  const rowById = new Map(rows.map((row) => [row.itemId, row]));
 
   async function updateSettings(patch: Partial<Settings>) {
+    if (serverWrites) {
+      const { id: _id, ...rest } = patch;
+      try {
+        await writeProgram({ data: { kind: "settings", patch: rest } });
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : t("couldNotSave"));
+      }
+      refresh("settings");
+      return;
+    }
     const { error } = await supabase.from("concert_settings").update(patch).eq("id", 1);
     if (error) toast.error(error.message);
     refresh("settings");
+  }
+
+  async function persist(next: ProgramItem[]) {
+    if (onItems) {
+      await onItems(next);
+      return;
+    }
+    const nextIds = new Set(next.map((item) => item.id));
+    const removed = items.filter((item) => !nextIds.has(item.id));
+    await Promise.all([
+      ...removed.map((item) => supabase.from("program_items").delete().eq("id", item.id)),
+      ...next.map((item, index) =>
+        items.some((current) => current.id === item.id)
+          ? supabase.from("program_items").update({ position: index, break_minutes: item.break_minutes }).eq("id", item.id)
+          : supabase.from("program_items").insert({
+              kind: item.kind,
+              piece_id: item.piece_id,
+              break_minutes: item.break_minutes,
+              position: index,
+            }),
+      ),
+    ]);
+    refresh("program");
   }
 
   async function move(idx: number, dir: -1 | 1) {
@@ -42,42 +123,107 @@ export function ProgramColumn({ items, pieces, profiles, settings, canManage, ca
     if (j < 0 || j >= items.length) return;
     const next = [...items];
     [next[idx], next[j]] = [next[j]!, next[idx]!];
-    await Promise.all(next.map((it, i) => supabase.from("program_items").update({ position: i }).eq("id", it.id)));
-    refresh("program");
+    await persist(next);
   }
 
   async function remove(id: string) {
-    await supabase.from("program_items").delete().eq("id", id);
-    refresh("program");
+    await persist(items.filter((item) => item.id !== id));
   }
 
   async function addBreak() {
-    await supabase.from("program_items").insert({ kind: "break", break_minutes: 15, position: items.length });
-    refresh("program");
+    const item: ProgramItem = {
+      id: crypto.randomUUID(),
+      position: items.length,
+      kind: "break",
+      piece_id: null,
+      break_minutes: 15,
+      created_at: new Date().toISOString(),
+    };
+    await persist([...items, item]);
   }
 
   async function setBreak(id: string, minutes: number) {
-    await supabase.from("program_items").update({ break_minutes: minutes }).eq("id", id);
-    refresh("program");
+    await persist(items.map((item) => (item.id === id ? { ...item, break_minutes: minutes } : item)));
+  }
+
+  async function saveOpening() {
+    if (onSaveOpening) await onSaveOpening(opening);
+    else await updateSettings({ opening_announcement: opening });
+    setEditingOpening(false);
+  }
+
+  async function suggest() {
+    const playable = items.filter((item) => item.kind === "break" || item.piece_id);
+    if (playable.length < 2) return;
+    setSuggesting(true);
+    setSuggestion(null);
+    try {
+      const result = await suggestProgramOrder({
+        data: {
+          language: lang,
+          items: playable.map((item) => {
+            const piece = item.piece_id ? pieces.get(item.piece_id) : undefined;
+            return {
+              id: item.id,
+              kind: item.kind === "break" ? "break" as const : "piece" as const,
+              title: piece?.title,
+              composer: piece?.composer,
+              minutes: item.kind === "break" ? item.break_minutes : piece ? Math.round(piece.duration_sec / 60) : 0,
+              taughtByAlexandra: piece?.taught_by_alexandra,
+              performer: piece ? profiles.get(piece.owner_id)?.display_name ?? undefined : undefined,
+            };
+          }),
+        },
+      });
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      if (!isPermutation(playable.map((item) => item.id), result.order)) {
+        toast.error(t("aiEmpty"));
+        return;
+      }
+      setSuggestion(result);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("aiUnavailable"));
+    } finally {
+      setSuggesting(false);
+    }
   }
 
   let pieceNo = 0;
+  const pieceCount = items.filter((item) => item.kind !== "break").length;
 
   return (
     <section className="relative z-20 rounded-2xl border-2 border-primary/15 bg-paper p-5 shadow-soft">
       <header className="text-center">
-        <p className="text-[11px] uppercase tracking-[0.3em] text-muted-foreground">The Program</p>
-        <h2 className="text-3xl">Annual Concert in Memory of Alexandra</h2>
+        <p className="text-[11px] uppercase tracking-[0.3em] text-muted-foreground">{t("theProgram")}</p>
+        <h2 className="text-3xl">{t("programTitle")}</h2>
         <div className="mx-auto mt-3 h-px w-16 bg-gold" />
       </header>
 
+      {versions && userId && onCreateVersion && onSelectVersion && onRenameVersion && onDiscardVersion && (
+        <ProgramVersionBar
+          index={versions}
+          active={activeVersion ?? null}
+          profiles={profiles}
+          userId={userId}
+          isAdmin={!!isAdmin}
+          canManage={canManage}
+          onCreate={onCreateVersion}
+          onSelect={onSelectVersion}
+          onRename={onRenameVersion}
+          onDiscard={onDiscardVersion}
+        />
+      )}
+
       <div className="mt-4 grid grid-cols-3 gap-2 text-xs">
-        <Setting label="Starts at" value={settings.start_time} editable={canManage} onSave={(v) => /^\d{1,2}:\d{2}$/.test(v) && updateSettings({ start_time: v })} />
-        <Setting label="Changeover" value={fmtDuration(settings.changeover_sec)} editable={canManage} onSave={(v) => { const s = parseDuration(v); if (s !== null) updateSettings({ changeover_sec: s }); }} />
+        <Setting label={t("startsAt")} value={settings.start_time} editable={canManage} onSave={(value) => /^\d{1,2}:\d{2}$/.test(value) && updateSettings({ start_time: value })} />
+        <Setting label={t("changeover")} value={fmtDuration(settings.changeover_sec)} editable={canManage} onSave={(value) => { const seconds = parseDuration(value); if (seconds !== null) updateSettings({ changeover_sec: seconds }); }} />
         <div className="rounded-lg bg-primary px-2 py-1.5 text-center text-primary-foreground">
-          <div className="text-[10px] uppercase tracking-wider opacity-75">Total</div>
+          <div className="text-[10px] uppercase tracking-wider opacity-75">{t("total")}</div>
           <div className="text-base font-semibold tabular-nums">{fmtDuration(totalSec)}</div>
-          <div className="text-[10px] opacity-75">ends ~{clockAt(settings.start_time, totalSec)}</div>
+          <div className="text-[10px] opacity-75">{fill(t("endsAt"), { time: clockAt(settings.start_time, totalSec) })}</div>
         </div>
       </div>
 
@@ -85,12 +231,12 @@ export function ProgramColumn({ items, pieces, profiles, settings, canManage, ca
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-baseline gap-2">
             <span className="tabular-nums text-xs text-muted-foreground">{settings.start_time}</span>
-            <span className="font-display text-lg">Opening words</span>
+            <span className="font-display text-lg">{t("openingWords")}</span>
           </div>
           <div className="flex items-center gap-1">
-            <Setting compact label="" value={fmtDuration(settings.opening_sec)} editable={canManage || canAnnounce} onSave={(v) => { const s = parseDuration(v); if (s !== null) updateSettings({ opening_sec: s }); }} />
+            <Setting compact label="" value={fmtDuration(settings.opening_sec)} editable={canManage || canAnnounce} onSave={(value) => { const seconds = parseDuration(value); if (seconds !== null) updateSettings({ opening_sec: seconds }); }} />
             {(canManage || canAnnounce) && (
-              <Button variant="ghost" size="icon" className="size-7" title="Edit opening text" onClick={() => setEditingOpening((v) => !v)}>
+              <Button variant="ghost" size="icon" className="size-7" title={t("editOpening")} onClick={() => setEditingOpening((value) => !value)}>
                 <Pencil />
               </Button>
             )}
@@ -98,47 +244,77 @@ export function ProgramColumn({ items, pieces, profiles, settings, canManage, ca
         </div>
         {editingOpening ? (
           <div className="mt-2 space-y-2">
-            <Textarea rows={5} value={opening} onChange={(e) => setOpening(e.target.value)} />
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-muted-foreground">{t("openingWords")}</span>
+              <AiAssist value={opening} onChange={setOpening} purpose="opening" />
+            </div>
+            <Textarea rows={5} value={opening} onChange={(event) => setOpening(event.target.value)} />
             <div className="flex justify-end">
-              <Button size="sm" onClick={async () => { await updateSettings({ opening_announcement: opening }); setEditingOpening(false); }}>Save</Button>
+              <Button size="sm" onClick={saveOpening}>{t("save")}</Button>
             </div>
           </div>
         ) : (
           <p className="mt-1 whitespace-pre-wrap text-sm italic text-muted-foreground">
-            {settings.opening_announcement || "The announcer’s opening text will appear here."}
+            {sourceOpening || t("openingEmpty")}
           </p>
         )}
       </div>
 
-      <div className="mt-4 flex items-center justify-between">
-        <span className="text-xs text-muted-foreground">{items.filter((i) => i.kind !== "break").length} pieces</span>
-        <div className="flex gap-1">
-          <Button variant="ghost" size="sm" onClick={() => setExpanded((v) => !v)}>
-            {expanded ? <ChevronsDownUp /> : <ChevronsUpDown />} {expanded ? "Collapse" : "Expand"}
+      <div className="mt-4 flex items-center justify-between gap-2">
+        <span className="text-xs text-muted-foreground">{programPieceCount(lang, pieceCount)}</span>
+        <div className="flex flex-wrap justify-end gap-1">
+          <Button variant="ghost" size="sm" onClick={() => setExpanded((value) => !value)}>
+            {expanded ? <ChevronsDownUp /> : <ChevronsUpDown />} {expanded ? t("collapse") : t("expand")}
           </Button>
           {canManage && (
+            <Button variant="outline" size="sm" onClick={suggest} disabled={suggesting || items.length < 2}>
+              <WandSparkles /> {suggesting ? t("suggesting") : t("suggestOrder")}
+            </Button>
+          )}
+          {canManage && (
             <Button variant="outline" size="sm" onClick={addBreak}>
-              <Coffee /> Add break
+              <Coffee /> {t("addBreak")}
             </Button>
           )}
         </div>
       </div>
 
+      {suggestion && (
+        <div className="mt-3 rounded-xl border border-gold/40 bg-gold/10 p-3 text-sm">
+          <p>{suggestion.reason}</p>
+          <div className="mt-2 flex justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setSuggestion(null)}>{t("dismiss")}</Button>
+            <Button
+              size="sm"
+              onClick={async () => {
+                const byId = new Map(items.map((item) => [item.id, item]));
+                const next = suggestion.order.map((id) => byId.get(id)).filter((item): item is ProgramItem => !!item);
+                setSuggestion(null);
+                await persist(next);
+              }}
+            >
+              {t("applyOrder")}
+            </Button>
+          </div>
+        </div>
+      )}
+
       {items.length === 0 && (
         <p className="mt-3 rounded-xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
-          {canManage ? "Use the arrow button on any piece to place it in the program." : "The program is still being prepared."}
+          {canManage ? t("programEmptyManage") : t("programEmptyWait")}
         </p>
       )}
 
       <ol className="mt-3 space-y-2">
         {items.map((it, idx) => {
-          const row = rowById.get(it.id)!;
+          const row = rowById.get(it.id);
+          if (!row) return null;
           const time = clockAt(settings.start_time, row.startSec);
           const controls = canManage && (
             <div className="flex shrink-0">
-              <Button variant="ghost" size="icon" className="size-6" disabled={idx === 0} onClick={() => move(idx, -1)} title="Move up"><ArrowUp /></Button>
-              <Button variant="ghost" size="icon" className="size-6" disabled={idx === items.length - 1} onClick={() => move(idx, 1)} title="Move down"><ArrowDown /></Button>
-              <Button variant="ghost" size="icon" className="size-6" onClick={() => remove(it.id)} title="Remove"><X /></Button>
+              <Button variant="ghost" size="icon" className="size-6" disabled={idx === 0} onClick={() => move(idx, -1)} title={t("moveUp")}><ArrowUp /></Button>
+              <Button variant="ghost" size="icon" className="size-6" disabled={idx === items.length - 1} onClick={() => move(idx, 1)} title={t("moveDown")}><ArrowDown /></Button>
+              <Button variant="ghost" size="icon" className="size-6" onClick={() => remove(it.id)} title={t("remove")}><X /></Button>
             </div>
           );
           if (it.kind === "break") {
@@ -146,34 +322,34 @@ export function ProgramColumn({ items, pieces, profiles, settings, canManage, ca
               <li key={it.id} className={cn("flex items-center gap-2 rounded-xl border border-dashed border-gold bg-gold/10 px-3 py-2", hovered && "opacity-45")}>
                 <span className="w-11 shrink-0 tabular-nums text-xs text-muted-foreground">{time}</span>
                 <Coffee className="size-4 text-gold-foreground" />
-                <span className="flex-1 font-display text-lg">Intermission</span>
+                <span className="flex-1 font-display text-lg">{t("intermission")}</span>
                 {canManage ? (
                   <Input
                     className="h-7 w-14 text-center text-xs"
                     defaultValue={it.break_minutes}
-                    onBlur={(e) => { const n = Number(e.target.value); if (n >= 0 && n !== it.break_minutes) setBreak(it.id, n); }}
+                    onBlur={(event) => { const minutes = Number(event.target.value); if (minutes >= 0 && minutes !== it.break_minutes) setBreak(it.id, minutes); }}
                   />
                 ) : null}
-                <span className="text-xs text-muted-foreground">{canManage ? "min" : `${it.break_minutes} min`}</span>
+                <span className="text-xs text-muted-foreground">{canManage ? t("minutes") : `${it.break_minutes} ${t("minutes")}`}</span>
                 {controls}
               </li>
             );
           }
-          const p = it.piece_id ? pieces.get(it.piece_id) : undefined;
-          if (!p) return null;
+          const piece = it.piece_id ? pieces.get(it.piece_id) : undefined;
+          if (!piece) return null;
           pieceNo += 1;
-          const performer = profiles.get(p.owner_id);
-          const dim = hovered !== null && hovered !== p.id;
+          const performer = profiles.get(piece.owner_id);
+          const dim = hovered !== null && hovered !== piece.id;
           return (
             <li
               key={it.id}
               data-dst-item={it.id}
-              data-dst-piece={p.id}
-              onMouseEnter={() => setHovered(p.id)}
+              data-dst-piece={piece.id}
+              onMouseEnter={() => setHovered(piece.id)}
               onMouseLeave={() => setHovered(null)}
               className={cn(
                 "rounded-xl border bg-card px-3 py-2 transition-all",
-                hovered === p.id && "border-gold ring-1 ring-gold",
+                hovered === piece.id && "border-gold ring-1 ring-gold",
                 dim && "opacity-45",
               )}
             >
@@ -182,17 +358,17 @@ export function ProgramColumn({ items, pieces, profiles, settings, canManage, ca
                 <span className="font-display text-lg text-muted-foreground">{pieceNo}.</span>
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium">
-                    {p.title}
-                    {p.taught_by_alexandra && <Sparkles className="ml-1 inline size-3.5 text-gold" aria-label="Taught by Alexandra" />}
+                    {piece.title}
+                    {piece.taught_by_alexandra && <Sparkles className="ms-1 inline size-3.5 text-gold" aria-label={t("taughtBy")} />}
                   </div>
                   <div className="truncate text-xs text-muted-foreground">
-                    {[p.composer, performer?.display_name].filter(Boolean).join(" · ")}
+                    {[piece.composer, performer?.display_name].filter(Boolean).join(" · ")}
                   </div>
                 </div>
-                <span className="shrink-0 text-sm tabular-nums text-muted-foreground">{fmtDuration(p.duration_sec)}</span>
+                <span className="shrink-0 text-sm tabular-nums text-muted-foreground">{fmtDuration(piece.duration_sec)}</span>
                 {controls}
               </div>
-              {expanded && <PieceDetails piece={p} />}
+              {expanded && <PieceDetails piece={piece} />}
             </li>
           );
         })}
@@ -201,19 +377,19 @@ export function ProgramColumn({ items, pieces, profiles, settings, canManage, ca
   );
 }
 
-function Setting({ label, value, editable, onSave, compact }: { label: string; value: string; editable: boolean; onSave: (v: string) => void; compact?: boolean }) {
-  const [v, setV] = useState(value);
-  useEffect(() => setV(value), [value]);
+function Setting({ label, value, editable, onSave, compact }: { label: string; value: string; editable: boolean; onSave: (value: string) => void; compact?: boolean }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
   return (
     <div className={cn(!compact && "rounded-lg border bg-background px-2 py-1.5 text-center")}>
       {label && <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div>}
       {editable ? (
         <input
           className={cn("w-full bg-transparent text-center font-semibold tabular-nums outline-none focus:text-primary", compact ? "w-14 text-xs" : "text-base")}
-          value={v}
-          onChange={(e) => setV(e.target.value)}
-          onBlur={() => v !== value && onSave(v)}
-          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={() => draft !== value && onSave(draft)}
+          onKeyDown={(event) => event.key === "Enter" && (event.target as HTMLInputElement).blur()}
         />
       ) : (
         <div className={cn("font-semibold tabular-nums", compact ? "text-xs" : "text-base")}>{value}</div>

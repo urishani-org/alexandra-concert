@@ -1,11 +1,26 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { LogOut, Users } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
-import { usePieces, useProfiles, useProgram, useRoles, useSettings, useInvalidate, type Piece } from "@/lib/data";
+import { LanguageToggle } from "@/components/concert/LanguageToggle";
+import { usePieces, useProfiles, useProgram, useRoles, useSettings, useInvalidate, type Piece, type ProgramItem } from "@/lib/data";
+import { useI18n } from "@/lib/i18n";
+import { fill } from "@/lib/messages";
+import { canEditOthersPieces, canManageProgram } from "@/lib/roles";
+import {
+  activateVersion,
+  createVersion,
+  discardVersion,
+  loadVersions,
+  readVersion,
+  snapshotItems,
+  toProgramItems,
+  updateVersion,
+} from "@/lib/program-versions";
+import { syncOpening, syncProgramItems } from "@/lib/sync-program";
 import { PerformerList } from "@/components/concert/PerformerList";
 import { ProgramColumn } from "@/components/concert/ProgramColumn";
 import { PieceForm } from "@/components/concert/PieceForm";
@@ -25,6 +40,7 @@ export const Route = createFileRoute("/_authenticated/concert")({
 
 function ConcertPage() {
   const { user } = Route.useRouteContext();
+  const { t } = useI18n();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const refresh = useInvalidate();
@@ -33,23 +49,32 @@ function ConcertPage() {
   const pieces = usePieces();
   const program = useProgram();
   const settings = useSettings();
+  const versions = useQuery({
+    queryKey: ["program-versions"],
+    queryFn: loadVersions,
+    refetchInterval: 20000,
+  });
   const [hovered, setHovered] = useState<string | null>(null);
   const [form, setForm] = useState<{ owner: string; piece: Piece | null } | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
 
-  const myRoles = (roles.data ?? []).filter((r) => r.user_id === user.id).map((r) => r.role);
+  const myRoles = (roles.data ?? []).filter((role) => role.user_id === user.id).map((role) => role.role);
   const isAdmin = myRoles.includes("admin");
-  const canManage = isAdmin || myRoles.includes("manager");
+  const canManage = canManageProgram(myRoles);
+  const canEditAnyPiece = canEditOthersPieces(myRoles);
   const canAnnounce = myRoles.includes("announcer");
+  const viaServer = canManage && !isAdmin && !myRoles.includes("manager");
+  const active = versions.data?.active ?? null;
+  const displayed = active ? toProgramItems(active.items) : (program.data ?? []);
 
-  const pieceMap = useMemo(() => new Map((pieces.data ?? []).map((p) => [p.id, p])), [pieces.data]);
-  const profileMap = useMemo(() => new Map((profiles.data ?? []).map((p) => [p.id, p])), [profiles.data]);
+  const pieceMap = useMemo(() => new Map((pieces.data ?? []).map((piece) => [piece.id, piece])), [pieces.data]);
+  const profileMap = useMemo(() => new Map((profiles.data ?? []).map((profile) => [profile.id, profile])), [profiles.data]);
   const performers = useMemo(() => {
-    const ids = new Set((roles.data ?? []).filter((r) => r.role === "performer").map((r) => r.user_id));
-    (pieces.data ?? []).forEach((p) => ids.add(p.owner_id));
-    return (profiles.data ?? []).filter((p) => ids.has(p.id));
+    const ids = new Set((roles.data ?? []).filter((role) => role.role === "performer").map((role) => role.user_id));
+    (pieces.data ?? []).forEach((piece) => ids.add(piece.owner_id));
+    return (profiles.data ?? []).filter((profile) => ids.has(profile.id));
   }, [roles.data, pieces.data, profiles.data]);
-  const usedIds = new Set((program.data ?? []).map((i) => i.piece_id).filter(Boolean) as string[]);
+  const usedIds = new Set(displayed.map((item) => item.piece_id).filter(Boolean) as string[]);
 
   async function signOut() {
     await qc.cancelQueries();
@@ -58,13 +83,120 @@ function ConcertPage() {
     navigate({ to: "/auth", replace: true });
   }
 
-  if (roles.isLoading) return <div className="p-10 text-center text-muted-foreground">Loading…</div>;
+  async function mirror(items: ProgramItem[], opening?: string) {
+    try {
+      await syncProgramItems(items, viaServer);
+      if (opening !== undefined) await syncOpening(opening, viaServer);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
+    }
+    refresh("program-versions", "program", "settings");
+  }
+
+  async function saveItems(next: ProgramItem[]) {
+    if (!active) return;
+    try {
+      await updateVersion(active.id, {
+        items: snapshotItems(next),
+        openingAnnouncement: active.openingAnnouncement,
+        updatedBy: user.id,
+      });
+      await mirror(next);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
+    }
+  }
+
+  async function saveOpening(text: string) {
+    if (active) {
+      try {
+        await updateVersion(active.id, {
+          openingAnnouncement: text,
+          items: active.items,
+          updatedBy: user.id,
+        });
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
+      }
+    }
+    try {
+      await syncOpening(text, viaServer);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("couldNotSave"));
+    }
+    refresh("program-versions", "settings");
+  }
+
+  async function createNamedVersion(name: string) {
+    try {
+      await createVersion({
+        name,
+        ownerId: user.id,
+        openingAnnouncement: active?.openingAnnouncement ?? settings.data?.opening_announcement ?? "",
+        items: snapshotItems(displayed),
+      });
+      toast.success(t("versionSaved"));
+      refresh("program-versions");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
+    }
+  }
+
+  async function selectVersion(id: string) {
+    try {
+      if (active) {
+        await updateVersion(active.id, {
+          items: snapshotItems(displayed),
+          openingAnnouncement: active.openingAnnouncement,
+          updatedBy: user.id,
+        });
+      }
+      await activateVersion(id);
+      const next = await readVersion(id);
+      if (next) await mirror(toProgramItems(next.items), next.openingAnnouncement);
+      else refresh("program-versions");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
+    }
+  }
+
+  async function renameVersion(name: string) {
+    if (!active) return;
+    try {
+      await updateVersion(active.id, { name, updatedBy: user.id });
+      refresh("program-versions");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
+    }
+  }
+
+  async function removeVersion(id: string) {
+    const current = versions.data?.index.versions.find((version) => version.id === id);
+    if (!current || !confirm(fill(t("discardConfirm"), { name: current.name }))) return;
+    try {
+      const nextIndex = await discardVersion(id, user.id, isAdmin);
+      toast.success(t("versionDiscarded"));
+      if (nextIndex.activeId) {
+        const next = await readVersion(nextIndex.activeId);
+        if (next) {
+          await mirror(toProgramItems(next.items), next.openingAnnouncement);
+          return;
+        }
+      }
+      refresh("program-versions", "program", "settings");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
+    }
+  }
+
+  if (roles.isLoading) return <div className="p-10 text-center text-muted-foreground">{t("loading")}</div>;
   if (myRoles.length === 0) {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
-        <h1 className="text-3xl">Waiting for access</h1>
-        <p className="max-w-sm text-muted-foreground">You are signed in as {user.email}. The organizer will add you to the program soon.</p>
-        <Button variant="outline" onClick={signOut}><LogOut /> Sign out</Button>
+        <LanguageToggle />
+        <h1 className="text-3xl">{t("waitingTitle")}</h1>
+        <p className="max-w-sm text-muted-foreground">{fill(t("waitingBody"), { email: user.email ?? "" })}</p>
+        <Button variant="outline" onClick={signOut}><LogOut /> {t("signOut")}</Button>
       </main>
     );
   }
@@ -77,46 +209,63 @@ function ConcertPage() {
     <PerformerList
       key={perf.id}
       performer={perf}
-      pieces={(pieces.data ?? []).filter((p) => p.owner_id === perf.id)}
-      canEdit={perf.id === user.id || canManage}
+      pieces={(pieces.data ?? []).filter((piece) => piece.owner_id === perf.id)}
+      canEdit={perf.id === user.id || canEditAnyPiece}
       canProgram={canManage}
       usedIds={usedIds}
       hovered={hovered}
       setHovered={setHovered}
       onAdd={() => setForm({ owner: perf.id, piece: null })}
-      onEdit={(p) => setForm({ owner: p.owner_id, piece: p })}
-      onDelete={async (p) => {
-        if (!confirm(`Remove "${p.title}"?`)) return;
-        const { error } = await supabase.from("pieces").delete().eq("id", p.id);
+      onEdit={(piece) => setForm({ owner: piece.owner_id, piece })}
+      onDelete={async (piece) => {
+        if (!confirm(fill(t("removePieceConfirm"), { title: piece.title }))) return;
+        const { error } = await supabase.from("pieces").delete().eq("id", piece.id);
         if (error) toast.error(error.message);
         refresh("pieces", "program");
       }}
-      onToProgram={async (p) => {
-        const { error } = await supabase.from("program_items").insert({ kind: "piece", piece_id: p.id, position: (program.data ?? []).length });
+      onToProgram={async (piece) => {
+        if (active) {
+          const item: ProgramItem = {
+            id: crypto.randomUUID(),
+            position: displayed.length,
+            kind: "piece",
+            piece_id: piece.id,
+            break_minutes: 15,
+            created_at: new Date().toISOString(),
+          };
+          await saveItems([...displayed, item]);
+          return;
+        }
+        const { error } = await supabase.from("program_items").insert({
+          kind: "piece",
+          piece_id: piece.id,
+          position: (program.data ?? []).length,
+        });
         if (error) toast.error(error.message);
         refresh("program");
       }}
     />
   );
 
-  const meIsListed = performers.some((p) => p.id === user.id);
+  const meIsListed = performers.some((performer) => performer.id === user.id);
 
   return (
     <main className="min-h-screen px-4 py-6 lg:px-8">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.3em] text-muted-foreground">Planning board</p>
-          <h1 className="text-2xl">Concert in Memory of Alexandra</h1>
+          <p className="text-[11px] uppercase tracking-[0.3em] text-muted-foreground">{t("planning")}</p>
+          <h1 className="text-2xl">{t("concertTitle")}</h1>
         </div>
         <div className="flex items-center gap-2">
+          <LanguageToggle />
           {!meIsListed && (
-            <Button variant="outline" size="sm" onClick={() => setForm({ owner: user.id, piece: null })}>Start my list</Button>
+            <Button variant="outline" size="sm" onClick={() => setForm({ owner: user.id, piece: null })}>{t("startMyList")}</Button>
           )}
           {isAdmin && (
-            <Button asChild variant="ghost" size="sm"><Link to="/admin"><Users /> People</Link></Button>
+            <Button asChild variant="ghost" size="sm"><Link to="/admin"><Users /> {t("people")}</Link></Button>
           )}
           <span className="hidden text-sm text-muted-foreground sm:inline">{user.email}</span>
-          <Button variant="ghost" size="icon" title="Sign out" onClick={signOut}><LogOut /></Button>
+          <Button variant="ghost" size="icon" title={t("signOut")} onClick={signOut}><LogOut /></Button>
         </div>
       </header>
 
@@ -125,7 +274,7 @@ function ConcertPage() {
         <div className="lg:order-none">
           {settings.data && (
             <ProgramColumn
-              items={program.data ?? []}
+              items={displayed}
               pieces={pieceMap}
               profiles={profileMap}
               settings={settings.data}
@@ -134,17 +283,29 @@ function ConcertPage() {
               hovered={hovered}
               setHovered={setHovered}
               refresh={refresh}
+              onItems={active ? saveItems : undefined}
+              openingText={active?.openingAnnouncement}
+              onSaveOpening={active ? saveOpening : undefined}
+              versions={versions.data?.index ?? { activeId: null, versions: [] }}
+              activeVersion={active}
+              userId={user.id}
+              isAdmin={isAdmin}
+              onCreateVersion={createNamedVersion}
+              onSelectVersion={selectVersion}
+              onRenameVersion={renameVersion}
+              onDiscardVersion={removeVersion}
+              serverWrites={viaServer}
             />
           )}
         </div>
         <div className="space-y-6">{right.map(listFor)}</div>
-        <Arrows container={boardRef} hovered={hovered} deps={[pieces.data, program.data, performers.length]} />
+        <Arrows container={boardRef} hovered={hovered} deps={[pieces.data, displayed, performers.length]} />
       </div>
 
       {form && (
         <PieceForm
           open
-          onOpenChange={(v) => !v && setForm(null)}
+          onOpenChange={(open) => !open && setForm(null)}
           ownerId={form.owner}
           piece={form.piece}
           onSaved={() => refresh("pieces", "roles")}

@@ -3,6 +3,8 @@ import { ArrowRightToLine, ChevronDown, ChevronsDownUp, ChevronsUpDown, Pencil, 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { Piece, Profile } from "@/lib/data";
+import { useI18n } from "@/lib/i18n";
+import { pieceSummary } from "@/lib/messages";
 import { fmtDuration } from "@/lib/timeline";
 import { PieceDetails } from "./PieceDetails";
 
@@ -22,6 +24,7 @@ type Props = {
 
 export function PerformerList(props: Props) {
   const { performer, pieces, canEdit, canProgram, usedIds, hovered, setHovered } = props;
+  const { lang, t } = useI18n();
   const [open, setOpen] = useState<Set<string>>(new Set());
   const allOpen = pieces.length > 0 && pieces.every((p) => open.has(p.id));
   const total = pieces.reduce((s, p) => s + p.duration_sec, 0);
@@ -39,21 +42,19 @@ export function PerformerList(props: Props) {
       <header className="mb-3 flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 className="truncate text-xl leading-tight">{performer.display_name || performer.email}</h2>
-          <p className="text-xs text-muted-foreground">
-            {pieces.length} piece{pieces.length === 1 ? "" : "s"} · {fmtDuration(total)}
-          </p>
+          <p className="text-xs text-muted-foreground">{pieceSummary(lang, pieces.length, fmtDuration(total))}</p>
         </div>
         <div className="flex shrink-0 gap-1">
           <Button
             variant="ghost"
             size="icon"
-            title={allOpen ? "Collapse all" : "Expand all"}
+            title={allOpen ? t("collapseAll") : t("expandAll")}
             onClick={() => setOpen(allOpen ? new Set() : new Set(pieces.map((p) => p.id)))}
           >
             {allOpen ? <ChevronsDownUp /> : <ChevronsUpDown />}
           </Button>
           {canEdit && (
-            <Button variant="ghost" size="icon" title="Add a piece" onClick={props.onAdd}>
+            <Button variant="ghost" size="icon" title={t("addPiece")} onClick={props.onAdd}>
               <Plus />
             </Button>
           )}
@@ -61,7 +62,7 @@ export function PerformerList(props: Props) {
       </header>
       {pieces.length === 0 && (
         <p className="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-          No pieces yet.
+          {t("noPieces")}
         </p>
       )}
       <ul className="space-y-2">
@@ -83,26 +84,26 @@ export function PerformerList(props: Props) {
             >
               <div className="flex items-center gap-2">
                 <button
-                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  className="flex min-w-0 flex-1 items-center gap-2 text-start"
                   onClick={() => toggle(p.id)}
                 >
                   <ChevronDown className={cn("size-4 shrink-0 transition-transform", !isOpen && "-rotate-90")} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{p.title || "Untitled"}</span>
+                    <span className="block truncate font-medium">{p.title || t("untitled")}</span>
                   </span>
                   {p.taught_by_alexandra && (
-                    <Sparkles className="size-3.5 shrink-0 text-gold" aria-label="Taught by Alexandra" />
+                    <Sparkles className="size-3.5 shrink-0 text-gold" aria-label={t("taughtBy")} />
                   )}
                   <span className="shrink-0 text-sm tabular-nums text-muted-foreground">{fmtDuration(p.duration_sec)}</span>
                 </button>
                 {canEdit && (
-                  <Button variant="ghost" size="icon" className="size-7" title="Edit" onClick={() => props.onEdit(p)}>
+                  <Button variant="ghost" size="icon" className="size-7" title={t("edit")} onClick={() => props.onEdit(p)}>
                     <Pencil />
                   </Button>
                 )}
                 {canProgram && (
-                  <Button variant="ghost" size="icon" className="size-7" title="Add to program" onClick={() => props.onToProgram(p)}>
-                    <ArrowRightToLine />
+                  <Button variant="ghost" size="icon" className="size-7" title={t("addToProgram")} onClick={() => props.onToProgram(p)}>
+                    <ArrowRightToLine className="rtl:rotate-180" />
                   </Button>
                 )}
               </div>
@@ -110,12 +111,12 @@ export function PerformerList(props: Props) {
                 <>
                   <PieceDetails piece={p} />
                   {p.taught_by_alexandra && (
-                    <p className="mt-2 text-xs font-medium text-gold-foreground">✦ Taught by Alexandra</p>
+                    <p className="mt-2 text-xs font-medium text-gold-foreground">✦ {t("taughtBy")}</p>
                   )}
                   {canEdit && (
                     <div className="mt-2 flex justify-end">
                       <Button variant="ghost" size="sm" className="text-destructive" onClick={() => props.onDelete(p)}>
-                        <Trash2 /> Remove piece
+                        <Trash2 /> {t("removePiece")}
                       </Button>
                     </div>
                   )}

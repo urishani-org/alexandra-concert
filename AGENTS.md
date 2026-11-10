@@ -30,7 +30,9 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## Project rules
-- Access is role-based via `public.user_roles` (admin/manager/performer/announcer); a signed-in user with no role sees a waiting screen. Why: the admin controls who plans the concert.
-- New users get roles from `public.invites` (matched by email in a signup trigger). Why: OAuth-only sign-in, no admin user-creation UI needed.
+- Access is role-based via `public.user_roles`. Admin stays with the admin already chosen. Performer, manager, and announcer can be combined. Performers and managers shape the program; an announcer writes the opening words. A signed-in user with no role sees a waiting screen. Why: the admin decides who plans the concert.
+- An invite stores the email and one role for the signup trigger, and the server also creates the account, keeps the invited name, and sends a sign-in email. Extra roles are stored on the account and applied when they sign in. Why: the admin invites by name and email.
+- Named program versions are JSON files in the private `audio` bucket under `program-versions/`. The person who created a version, or the admin, can discard it. The active version is mirrored into `program_items`. Why: several orders can be compared without a schema change.
 - Concert timing logic lives in `src/lib/timeline.ts` with tests in `src/test/timeline.test.ts`. Why: one place for duration math.
 - Audio files live in the private `audio` storage bucket and play through signed URLs. Why: recordings are members-only.
+- Writing help, name checks, and program-order suggestions run in server functions through Lovable's AI gateway. Why: `LOVABLE_API_KEY` stays off the browser.

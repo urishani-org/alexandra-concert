@@ -1,20 +1,22 @@
 import { ExternalLink, Youtube } from "lucide-react";
 import type { Piece } from "@/lib/data";
+import { useI18n } from "@/lib/i18n";
 import { fmtDuration } from "@/lib/timeline";
 import { AudioPlayer } from "./AudioPlayer";
 
 export function PieceDetails({ piece }: { piece: Piece }) {
+  const { t } = useI18n();
   return (
     <div className="mt-3 space-y-3 border-t pt-3 text-sm">
       {piece.composer && (
         <p className="text-muted-foreground">
-          <span className="font-semibold text-foreground">Composer:</span> {piece.composer}
+          <span className="font-semibold text-foreground">{t("composer")}:</span> {piece.composer}
         </p>
       )}
       <div className="grid grid-cols-3 gap-2 text-xs">
-        <Stat label="Playing" value={fmtDuration(piece.duration_sec)} />
-        <Stat label="Announce" value={fmtDuration(piece.announce_sec)} />
-        <Stat label="Applause" value={fmtDuration(piece.applause_sec)} />
+        <Stat label={t("playingStat")} value={fmtDuration(piece.duration_sec)} />
+        <Stat label={t("announceStat")} value={fmtDuration(piece.announce_sec)} />
+        <Stat label={t("applauseStat")} value={fmtDuration(piece.applause_sec)} />
       </div>
       {piece.announcement && (
         <blockquote className="rounded-md bg-muted px-3 py-2 italic text-foreground">

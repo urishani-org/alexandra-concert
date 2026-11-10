@@ -3,7 +3,10 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { lovable } from "@/integrations/lovable/index";
 import { supabase } from "@/integrations/supabase/client";
+import { LanguageToggle } from "@/components/concert/LanguageToggle";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useI18n } from "@/lib/i18n";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -32,8 +35,10 @@ function MicrosoftLogo() {
 }
 
 function AuthPage() {
+  const { t } = useI18n();
   const navigate = useNavigate();
-  const [busy, setBusy] = useState<Provider | null>(null);
+  const [busy, setBusy] = useState<Provider | "email" | null>(null);
+  const [email, setEmail] = useState("");
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -45,7 +50,7 @@ function AuthPage() {
     setBusy(p);
     const result = await lovable.auth.signInWithOAuth(p, { redirect_uri: window.location.origin + "/auth" });
     if (result.error) {
-      toast.error("Sign-in failed. Please try again.");
+      toast.error(t("signInFailed"));
       setBusy(null);
       return;
     }
@@ -53,21 +58,53 @@ function AuthPage() {
     navigate({ to: "/concert", replace: true });
   }
 
+  async function emailLink() {
+    const address = email.trim();
+    if (!/^\S+@\S+\.\S+$/.test(address)) {
+      toast.error(t("enterEmail"));
+      return;
+    }
+    setBusy("email");
+    const { error } = await supabase.auth.signInWithOtp({
+      email: address,
+      options: { emailRedirectTo: window.location.origin + "/auth" },
+    });
+    setBusy(null);
+    if (error) toast.error(error.message);
+    else toast.success(t("emailSent"));
+  }
+
   return (
     <main className="flex min-h-screen items-center justify-center px-4">
       <div className="w-full max-w-sm rounded-2xl border bg-paper p-8 text-center shadow-soft">
-        <p className="text-xs uppercase tracking-[0.3em] text-muted-foreground">Annual Concert</p>
-        <h1 className="mt-2 text-3xl text-foreground">In Memory of Alexandra</h1>
+        <LanguageToggle className="mx-auto" />
+        <p className="mt-6 text-xs uppercase tracking-[0.3em] text-muted-foreground">{t("authEyebrow")}</p>
+        <h1 className="mt-2 text-3xl text-foreground">{t("authTitle")}</h1>
         <div className="mx-auto my-6 h-px w-16 bg-gold" />
         <div className="flex flex-col gap-3">
           <Button variant="provider" size="provider" disabled={!!busy} onClick={() => signIn("google")}>
-            <GoogleLogo /> Continue with Google
+            <GoogleLogo /> {t("continueGoogle")}
           </Button>
           <Button variant="provider" size="provider" disabled={!!busy} onClick={() => signIn("microsoft")}>
-            <MicrosoftLogo /> Continue with Microsoft
+            <MicrosoftLogo /> {t("continueMicrosoft")}
           </Button>
           <Button variant="apple" size="provider" disabled={!!busy} onClick={() => signIn("apple")}>
-            Continue with Apple
+            {t("continueApple")}
+          </Button>
+        </div>
+        <p className="my-4 text-xs uppercase tracking-[0.2em] text-muted-foreground">{t("or")}</p>
+        <div className="flex flex-col gap-2">
+          <Input
+            type="email"
+            placeholder={t("emailPlaceholder")}
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void emailLink();
+            }}
+          />
+          <Button variant="outline" disabled={!!busy} onClick={emailLink}>
+            {busy === "email" ? t("emailSending") : t("emailSignIn")}
           </Button>
         </div>
       </div>

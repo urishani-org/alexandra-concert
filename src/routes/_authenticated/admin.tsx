@@ -4,26 +4,38 @@ import { useState } from "react";
 import { ArrowLeft, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { LanguageToggle } from "@/components/concert/LanguageToggle";
+import { AiAssist } from "@/components/concert/AiAssist";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { sendInvite } from "@/lib/concert.functions";
 import { must, useInvalidate, useProfiles, useRoles, type AppRole } from "@/lib/data";
+import { useI18n } from "@/lib/i18n";
+import { fill, type MessageKey } from "@/lib/messages";
+import { ASSIGNABLE_ROLES, type AssignableRole } from "@/lib/roles";
 
 export const Route = createFileRoute("/_authenticated/admin")({
   head: () => ({
     meta: [
       { title: "People — Concert in Memory of Alexandra" },
-      { name: "description", content: "Add and remove the people who plan the concert." },
+      { name: "description", content: "Invite the people who plan the concert." },
       { property: "og:title", content: "People — Concert in Memory of Alexandra" },
-      { property: "og:description", content: "Add and remove the people who plan the concert." },
+      { property: "og:description", content: "Invite the people who plan the concert." },
     ],
   }),
   component: AdminPage,
 });
 
-const ROLES: AppRole[] = ["performer", "manager", "announcer", "admin"];
+const ROLE_LABEL: Record<AssignableRole, MessageKey> = {
+  performer: "rolePerformer",
+  manager: "roleManager",
+  announcer: "roleAnnouncer",
+};
 
 function AdminPage() {
   const { user } = Route.useRouteContext();
+  const { t } = useI18n();
   const refresh = useInvalidate();
   const roles = useRoles();
   const profiles = useProfiles();
@@ -32,56 +44,102 @@ function AdminPage() {
     queryFn: () => must<{ email: string; role: AppRole }[]>(supabase.from("invites").select("email, role").order("created_at")),
   });
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<AppRole>("performer");
+  const [name, setName] = useState("");
+  const [picked, setPicked] = useState<AssignableRole[]>(["performer"]);
+  const [sending, setSending] = useState(false);
 
-  const isAdmin = (roles.data ?? []).some((r) => r.user_id === user.id && r.role === "admin");
+  const isAdmin = (roles.data ?? []).some((role) => role.user_id === user.id && role.role === "admin");
   if (roles.isLoading) return null;
-  if (!isAdmin) return <p className="p-10 text-center text-muted-foreground">Only the admin can manage people.</p>;
+  if (!isAdmin) return <p className="p-10 text-center text-muted-foreground">{t("onlyAdmin")}</p>;
+
+  function toggleRole(role: AssignableRole) {
+    setPicked((current) => (current.includes(role) ? current.filter((item) => item !== role) : [...current, role]));
+  }
 
   async function invite() {
-    const e = email.trim().toLowerCase();
-    if (!/^\S+@\S+\.\S+$/.test(e)) { toast.error("Enter a valid email"); return; }
-    const { error } = await supabase.from("invites").upsert({ email: e, role });
-    if (error) { toast.error(error.message); return; }
-    setEmail("");
-    refresh("invites", "roles");
+    const address = email.trim().toLowerCase();
+    if (!name.trim()) { toast.error(t("needPersonName")); return; }
+    if (!/^\S+@\S+\.\S+$/.test(address)) { toast.error(t("badEmail")); return; }
+    if (picked.length === 0) { toast.error(t("needRole")); return; }
+    setSending(true);
+    try {
+      const result = await sendInvite({
+        data: { email: address, name: name.trim(), roles: picked, origin: window.location.origin },
+      });
+      const key = result.status === "invited" ? "invited" : result.status === "updated" ? "inviteUpdated" : "inviteNoEmail";
+      toast.success(fill(t(key), { email: address }));
+      setEmail("");
+      setName("");
+      refresh("invites", "roles", "profiles");
+    } catch (error) {
+      const primary = picked.includes("performer") ? "performer" : picked[0]!;
+      const { error: fallback } = await supabase.from("invites").upsert({ email: address, role: primary });
+      if (fallback) toast.error(error instanceof Error ? error.message : t("inviteFailed"));
+      else {
+        toast.message(t("inviteNoEmail"));
+        setEmail("");
+        setName("");
+        refresh("invites");
+      }
+    } finally {
+      setSending(false);
+    }
   }
 
   async function removeRole(id: string) {
     await supabase.from("user_roles").delete().eq("id", id);
     refresh("roles");
   }
-  async function addRole(userId: string, r: AppRole) {
-    const { error } = await supabase.from("user_roles").insert({ user_id: userId, role: r });
+  async function addRole(userId: string, role: AssignableRole) {
+    const { error } = await supabase.from("user_roles").insert({ user_id: userId, role });
     if (error) toast.error(error.message);
     refresh("roles");
   }
-  async function removeInvite(e: string) {
-    await supabase.from("invites").delete().eq("email", e);
+  async function removeInvite(address: string) {
+    await supabase.from("invites").delete().eq("email", address);
     refresh("invites");
   }
 
+  const knownEmails = new Set((profiles.data ?? []).map((profile) => profile.email?.toLowerCase()).filter(Boolean));
+  const pending = (invites.data ?? []).filter((invite) => !knownEmails.has(invite.email.toLowerCase()));
+
   return (
     <main className="mx-auto max-w-3xl px-4 py-8">
-      <Button asChild variant="ghost" size="sm"><Link to="/concert"><ArrowLeft /> Back to the program</Link></Button>
-      <h1 className="mt-4 text-3xl">People</h1>
+      <div className="flex items-center justify-between gap-3">
+        <Button asChild variant="ghost" size="sm"><Link to="/concert"><ArrowLeft className="rtl:rotate-180" /> {t("back")}</Link></Button>
+        <LanguageToggle />
+      </div>
+      <h1 className="mt-4 text-3xl">{t("peopleTitle")}</h1>
 
       <section className="mt-6 rounded-2xl border bg-paper p-5 shadow-soft">
-        <h2 className="text-xl">Invite someone</h2>
-        <p className="text-sm text-muted-foreground">They get access as soon as they sign in with this email.</p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Input className="min-w-56 flex-1" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <select className="h-9 rounded-md border bg-background px-2 text-sm" value={role} onChange={(e) => setRole(e.target.value as AppRole)}>
-            {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
-          </select>
-          <Button onClick={invite}>Invite</Button>
+        <h2 className="text-xl">{t("inviteTitle")}</h2>
+        <p className="text-sm text-muted-foreground">{t("inviteHelp")}</p>
+        <div className="mt-3 grid gap-2">
+          <div className="flex items-center gap-2">
+            <Input className="min-w-0 flex-1" placeholder={t("personPlaceholder")} aria-label={t("personName")} value={name} onChange={(event) => setName(event.target.value)} />
+            <AiAssist value={name} onChange={setName} purpose="person" />
+          </div>
+          <Input placeholder={t("emailPlaceholder")} value={email} onChange={(event) => setEmail(event.target.value)} />
+          <div className="flex flex-wrap gap-3">
+            {ASSIGNABLE_ROLES.map((role) => (
+              <label key={role} className="flex items-center gap-2 text-sm">
+                <Checkbox checked={picked.includes(role)} onCheckedChange={() => toggleRole(role)} />
+                {t(ROLE_LABEL[role])}
+              </label>
+            ))}
+          </div>
+          <div>
+            <Button onClick={invite} disabled={sending}>{sending ? t("inviting") : t("invite")}</Button>
+          </div>
         </div>
-        {(invites.data ?? []).length > 0 && (
+        <p className="mt-3 text-xs text-muted-foreground">{t("roleHint")}</p>
+        {pending.length > 0 && (
           <ul className="mt-4 divide-y text-sm">
-            {invites.data!.map((i) => (
-              <li key={i.email} className="flex items-center justify-between py-2">
-                <span>{i.email} <span className="text-muted-foreground">· {i.role}</span></span>
-                <Button variant="ghost" size="icon" className="size-7" onClick={() => removeInvite(i.email)}><Trash2 /></Button>
+            <li className="pb-1 text-xs uppercase tracking-wider text-muted-foreground">{t("pending")}</li>
+            {pending.map((invite) => (
+              <li key={invite.email} className="flex items-center justify-between py-2">
+                <span>{invite.email} <span className="text-muted-foreground">· {t(invite.role === "admin" ? "roleAdmin" : ROLE_LABEL[invite.role])}</span></span>
+                <Button variant="ghost" size="icon" className="size-7" title={t("removeInvite")} onClick={() => removeInvite(invite.email)}><Trash2 /></Button>
               </li>
             ))}
           </ul>
@@ -89,20 +147,21 @@ function AdminPage() {
       </section>
 
       <section className="mt-6 rounded-2xl border bg-paper p-5 shadow-soft">
-        <h2 className="text-xl">Signed-in people</h2>
+        <h2 className="text-xl">{t("signedIn")}</h2>
         <ul className="mt-3 divide-y">
-          {(profiles.data ?? []).map((p) => {
-            const mine = (roles.data ?? []).filter((r) => r.user_id === p.id);
+          {(profiles.data ?? []).map((profile) => {
+            const mine = (roles.data ?? []).filter((role) => role.user_id === profile.id);
+            const admin = mine.some((role) => role.role === "admin");
             return (
-              <li key={p.id} className="py-3">
-                <div className="font-medium">{p.display_name} <span className="text-sm font-normal text-muted-foreground">{p.email}</span></div>
+              <li key={profile.id} className="py-3">
+                <div className="font-medium">{profile.display_name} <span className="text-sm font-normal text-muted-foreground">{profile.email}</span></div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  {ROLES.map((r) => {
-                    const row = mine.find((m) => m.role === r);
+                  {admin && <span className="rounded-md bg-primary px-3 py-1 text-xs text-primary-foreground">{t("roleAdmin")}</span>}
+                  {ASSIGNABLE_ROLES.map((role) => {
+                    const row = mine.find((item) => item.role === role);
                     return (
-                      <Button key={r} size="sm" variant={row ? "default" : "outline"} disabled={p.id === user.id && r === "admin"}
-                        onClick={() => (row ? removeRole(row.id) : addRole(p.id, r))}>
-                        {r}
+                      <Button key={role} size="sm" variant={row ? "default" : "outline"} onClick={() => (row ? removeRole(row.id) : addRole(profile.id, role))}>
+                        {t(ROLE_LABEL[role])}
                       </Button>
                     );
                   })}
@@ -111,7 +170,7 @@ function AdminPage() {
             );
           })}
         </ul>
-        <p className="mt-3 text-xs text-muted-foreground">Turning off every role removes the person’s access.</p>
+        <p className="mt-3 text-xs text-muted-foreground">{t("accessHint")}</p>
       </section>
     </main>
   );

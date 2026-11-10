@@ -1,5 +1,7 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
+import { useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { claimRoles } from "@/lib/concert.functions";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
@@ -8,5 +10,12 @@ export const Route = createFileRoute("/_authenticated")({
     if (!data.user) throw redirect({ to: "/auth" });
     return { user: data.user };
   },
-  component: () => <Outlet />,
+  component: AuthenticatedLayout,
 });
+
+function AuthenticatedLayout() {
+  useEffect(() => {
+    claimRoles().catch(() => undefined);
+  }, []);
+  return <Outlet />;
+}
