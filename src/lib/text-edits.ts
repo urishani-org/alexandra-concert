@@ -69,6 +69,82 @@ export function dropTextEdit(edits: TextEdit[], id: string): TextEdit[] {
   return edits.filter((item) => item.id !== id);
 }
 
+type Token = { text: string; start: number; end: number };
+
+function tokenize(text: string, byLine: boolean): Token[] {
+  const re = byLine ? /[^\n]*\n|[^\n]+$/g : /\s+|\S+/g;
+  const tokens: Token[] = [];
+  for (const match of text.matchAll(re)) {
+    const value = match[0];
+    if (!value) continue;
+    const start = match.index ?? 0;
+    tokens.push({ text: value, start, end: start + value.length });
+  }
+  return tokens;
+}
+
+/** Difference between the written text and a revised version, as editable spans on the original. */
+export function diffVersions(source: string, revised: string): TextEdit[] {
+  if (source === revised) return [];
+  const byLine = source.length * revised.length > 2_500_000;
+  return editsFromTokens(source, tokenize(source, byLine), tokenize(revised, byLine));
+}
+
+function editsFromTokens(source: string, sourceTokens: Token[], revisedTokens: Token[]): TextEdit[] {
+  const n = sourceTokens.length;
+  const m = revisedTokens.length;
+  const scores: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) {
+    const row = scores[i]!;
+    const below = scores[i + 1]!;
+    for (let j = m - 1; j >= 0; j--) {
+      row[j] = sourceTokens[i]!.text === revisedTokens[j]!.text ? below[j + 1]! + 1 : Math.max(below[j]!, row[j + 1]!);
+    }
+  }
+
+  const steps: Array<{ kind: "same" | "drop" | "add"; token: Token }> = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (sourceTokens[i]!.text === revisedTokens[j]!.text) {
+      steps.push({ kind: "same", token: sourceTokens[i]! });
+      i += 1;
+      j += 1;
+    } else if (scores[i + 1]![j]! > scores[i]![j + 1]!) {
+      steps.push({ kind: "drop", token: sourceTokens[i]! });
+      i += 1;
+    } else {
+      steps.push({ kind: "add", token: revisedTokens[j]! });
+      j += 1;
+    }
+  }
+  while (i < n) steps.push({ kind: "drop", token: sourceTokens[i++]! });
+  while (j < m) steps.push({ kind: "add", token: revisedTokens[j++]! });
+
+  const edits: TextEdit[] = [];
+  let cursor = 0;
+  let step = 0;
+  while (step < steps.length) {
+    if (steps[step]!.kind === "same") {
+      cursor = steps[step]!.token.end;
+      step += 1;
+      continue;
+    }
+    const start = cursor;
+    let replacement = "";
+    while (step < steps.length && steps[step]!.kind !== "same") {
+      const current = steps[step]!;
+      if (current.kind === "drop") cursor = current.token.end;
+      else replacement += current.token.text;
+      step += 1;
+    }
+    if (source.slice(start, cursor) !== replacement) {
+      edits.push({ id: `${start}-${edits.length}`, start, end: cursor, replacement });
+    }
+  }
+  return edits;
+}
+
 export function textSegments(text: string, edits: TextEdit[]): Array<{ text: string; edit?: TextEdit }> {
   const sorted = [...edits].sort((a, b) => a.start - b.start);
   const parts: Array<{ text: string; edit?: TextEdit }> = [];

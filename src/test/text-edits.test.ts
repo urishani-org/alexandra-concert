@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyRemainingEdits, applyTextEdit, dropTextEdit, parseMarkedText } from "@/lib/text-edits";
+import { applyRemainingEdits, applyTextEdit, diffVersions, dropTextEdit, parseMarkedText } from "@/lib/text-edits";
 
 describe("parseMarkedText", () => {
   it("keeps the original text and records only the marked spans", () => {
@@ -34,5 +34,41 @@ describe("apply and ignore", () => {
   it("drops a suggestion without changing the text", () => {
     const edits = parseMarkedText("thes cat", "⟦thes|this⟧ cat")!;
     expect(dropTextEdit(edits, edits[0]!.id)).toEqual([]);
+  });
+});
+
+describe("diffVersions", () => {
+  it("turns a Hebrew spelling fix into one controllable change", () => {
+    const source = "היילד הלך לבית הספר";
+    const revised = "הילד הלך לבית הספר";
+    const edits = diffVersions(source, revised);
+    expect(edits).toEqual([{ id: "0-0", start: 0, end: 5, replacement: "הילד" }]);
+    expect(applyRemainingEdits(source, edits)).toBe(revised);
+  });
+
+  it("keeps two Hebrew corrections separate", () => {
+    const source = "היילד הלך לבית הספר";
+    const revised = "הילד הלך הביתה";
+    const edits = diffVersions(source, revised);
+    expect(edits).toHaveLength(2);
+    expect(source.slice(edits[0]!.start, edits[0]!.end)).toBe("היילד");
+    expect(edits[0]!.replacement).toBe("הילד");
+    expect(source.slice(edits[1]!.start, edits[1]!.end)).toBe("לבית הספר");
+    expect(edits[1]!.replacement).toBe("הביתה");
+    const applied = applyTextEdit(source, edits, edits[0]!.id);
+    expect(applied.text.startsWith("הילד הלך")).toBe(true);
+    expect(applied.edits).toHaveLength(1);
+    expect(applyRemainingEdits(source, edits)).toBe(revised);
+  });
+
+  it("returns no changes when the revised version is the same text", () => {
+    expect(diffVersions("שלום עולם", "שלום עולם")).toEqual([]);
+  });
+
+  it("shows an added Hebrew phrase as its own change", () => {
+    const source = "שלום";
+    const revised = "שלום לכולם";
+    expect(diffVersions(source, revised)).toEqual([{ id: "4-0", start: 4, end: 4, replacement: " לכולם" }]);
+    expect(applyRemainingEdits(source, diffVersions(source, revised))).toBe(revised);
   });
 });

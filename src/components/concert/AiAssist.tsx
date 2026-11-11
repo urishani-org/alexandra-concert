@@ -191,6 +191,7 @@ export function AiField({
 
   const markedText = reviewing ? (
     <div className="whitespace-pre-wrap px-3 py-2 text-sm leading-relaxed">
+      <p className="mb-2 text-xs text-muted-foreground">{t("reviewingDiff")}</p>
       {textSegments(value, edits).map((part, index) =>
         part.edit ? (
           <span key={part.edit.id} className="mx-0.5 inline rounded bg-gold/25 px-1">
@@ -345,6 +346,7 @@ export function AiField({
       {note && <p className="px-3 text-xs text-muted-foreground">{note}</p>}
       {reviewing ? (
         <div className="whitespace-pre-wrap px-3 py-2 text-sm">
+          <p className="mb-2 text-xs text-muted-foreground">{t("reviewingDiff")}</p>
           {textSegments(value, edits).map((part, index) =>
             part.edit ? (
               <span key={part.edit.id} className="mx-0.5 inline rounded bg-gold/25 px-1">

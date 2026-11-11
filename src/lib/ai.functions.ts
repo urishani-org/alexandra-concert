@@ -100,9 +100,9 @@ function errorText(kind: "busy" | "unavailable" | "empty" | "unconfigured" | "un
 }
 
 const LEVEL: Record<"spelling" | "syntax" | "style", string> = {
-  spelling: "Mark only spelling mistakes and typos. Do not change wording, grammar, or style.",
-  syntax: "Mark only grammar, agreement, and sentence structure. Do not restyle, and do not change wording that is already grammatical.",
-  style: "Mark only passages whose tone could be warmer and clearer for a spoken concert text. Keep every fact. Do not invent names, works, or dates. Leave suitable passages unmarked.",
+  spelling: "Fix only spelling mistakes and typos. Do not change wording, grammar, or style.",
+  syntax: "Fix only grammar, agreement, and sentence structure. Do not restyle, and do not change wording that is already grammatical.",
+  style: "Rewrite only passages whose tone could be warmer and clearer for a spoken concert text. Keep every fact. Do not invent names, works, or dates. Leave suitable sentences unchanged.",
 };
 
 const PURPOSE: Record<z.infer<typeof AssistInput>["purpose"], string> = {
@@ -128,23 +128,21 @@ export const assistText = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<AssistResult> => {
     const result = await complete(
       [
-        "You mark small corrections in text for a concert program.",
+        "You write a revised version of text for a concert program.",
         LEVEL[data.level],
         PURPOSE[data.purpose],
-        "Return the user's text exactly, with nothing added before or after it.",
-        "Wrap only a span that should change as ⟦original|replacement⟧.",
-        "The original side must be copied character for character from the user, including spaces.",
-        "Leave every other character untouched. If nothing should change, return the text with no marks.",
-        "Do not rewrite the whole text. Do not add a title, quotes, or an explanation.",
-        "Keep the language of the user's text.",
+        "Return only the revised text. No title, no surrounding quotes, and no explanation.",
+        "Keep the language of the user's text, including Hebrew.",
+        "Keep every line break you are not correcting.",
+        "If nothing should change, return the user's text unchanged.",
       ].join(" "),
       data.text,
       data.level === "style" ? 0.3 : 0.1,
     );
     if ("error" in result) return { ok: false, error: errorText(result.error, data.language) };
-    const { parseMarkedText } = await import("@/lib/text-edits");
-    const edits = parseMarkedText(data.text, result.text.trim());
-    if (!edits) return { ok: false, error: errorText("unmarked", data.language) };
+    const revised = result.text.trim().replace(/^```[a-z]*\n?/i, "").replace(/\n?```$/, "").trim();
+    const { diffVersions } = await import("@/lib/text-edits");
+    const edits = diffVersions(data.text, revised);
     return { ok: true, edits: edits.map(({ start, end, replacement }) => ({ start, end, replacement })) };
   });
 
