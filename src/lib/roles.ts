@@ -5,6 +5,14 @@ export function isAssignableRole(value: string): value is AssignableRole {
   return (ASSIGNABLE_ROLES as readonly string[]).includes(value);
 }
 
+/** Roles an admin stored on the account. Ignores anything the person can edit themselves, including admin. */
+export function rolesGrantedByAdmin(appMetadata: unknown): AssignableRole[] {
+  if (!appMetadata || typeof appMetadata !== "object") return [];
+  const listed = (appMetadata as { roles?: unknown }).roles;
+  if (!Array.isArray(listed)) return [];
+  return listed.filter((role): role is AssignableRole => typeof role === "string" && isAssignableRole(role));
+}
+
 export function canManageProgram(roles: readonly string[]): boolean {
   return roles.some((role) => role === "admin" || role === "manager" || role === "performer");
 }

@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ArrowLeft, Trash2 } from "lucide-react";
@@ -9,13 +9,20 @@ import { AiField } from "@/components/concert/AiAssist";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { sendInvite } from "@/lib/concert.functions";
+import { discardInvite, sendInvite, setPersonRole } from "@/lib/concert.functions";
 import { must, useInvalidate, useProfiles, useRoles, type AppRole } from "@/lib/data";
 import { useI18n } from "@/lib/i18n";
-import { fill, type MessageKey } from "@/lib/messages";
+import { inviteLetter, landingPageUrl } from "@/lib/invite-letter";
+import { fill, type Lang, type MessageKey } from "@/lib/messages";
 import { ASSIGNABLE_ROLES, type AssignableRole } from "@/lib/roles";
 
 export const Route = createFileRoute("/_authenticated/admin")({
+  beforeLoad: async () => {
+    const { data: auth } = await supabase.auth.getUser();
+    if (!auth.user) throw redirect({ to: "/auth" });
+    const { data } = await supabase.from("user_roles").select("role").eq("user_id", auth.user.id).eq("role", "admin").maybeSingle();
+    if (!data) throw redirect({ to: "/concert" });
+  },
   head: () => ({
     meta: [
       { title: "People — Concert in Memory of Alexandra" },
@@ -33,9 +40,62 @@ const ROLE_LABEL: Record<AssignableRole, MessageKey> = {
   announcer: "roleAnnouncer",
 };
 
+function InvitationPreview({
+  name,
+  email,
+  roles,
+  language,
+  sending,
+  onCancel,
+  onSend,
+  previewLabel,
+  cancelLabel,
+  sendLabel,
+}: {
+  name: string;
+  email: string;
+  roles: AssignableRole[];
+  language: Lang;
+  sending: boolean;
+  onCancel: () => void;
+  onSend: () => void;
+  previewLabel: string;
+  cancelLabel: string;
+  sendLabel: string;
+}) {
+  const landingUrl = landingPageUrl(window.location.origin);
+  const letter = inviteLetter({ name, email, roles, landingUrl, language });
+  const splitAt = letter.text.indexOf(landingUrl);
+  const before = splitAt >= 0 ? letter.text.slice(0, splitAt) : letter.text;
+  const after = splitAt >= 0 ? letter.text.slice(splitAt + landingUrl.length) : "";
+  return (
+    <div className="rounded-xl border bg-background p-4">
+      <p className="text-sm text-muted-foreground">{previewLabel}</p>
+      <p className="mt-3 text-sm font-medium">{letter.subject}</p>
+      <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
+        {before}
+        {splitAt >= 0 && (
+          <a className="underline" dir="ltr" href={landingUrl}>
+            {landingUrl}
+          </a>
+        )}
+        {after}
+      </p>
+      <div className="mt-4 flex gap-2">
+        <Button type="button" variant="ghost" onClick={onCancel} disabled={sending}>
+          {cancelLabel}
+        </Button>
+        <Button type="button" onClick={onSend} disabled={sending}>
+          {sendLabel}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function AdminPage() {
   const { user } = Route.useRouteContext();
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const refresh = useInvalidate();
   const roles = useRoles();
   const profiles = useProfiles();
@@ -47,6 +107,7 @@ function AdminPage() {
   const [name, setName] = useState("");
   const [picked, setPicked] = useState<AssignableRole[]>(["performer"]);
   const [sending, setSending] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
 
   const isAdmin = (roles.data ?? []).some((role) => role.user_id === user.id && role.role === "admin");
   if (roles.isLoading) return null;
@@ -56,20 +117,34 @@ function AdminPage() {
     setPicked((current) => (current.includes(role) ? current.filter((item) => item !== role) : [...current, role]));
   }
 
-  async function invite() {
+  function formReady(): { address: string; person: string } | null {
     const address = email.trim().toLowerCase();
-    if (!name.trim()) { toast.error(t("needPersonName")); return; }
-    if (!/^\S+@\S+\.\S+$/.test(address)) { toast.error(t("badEmail")); return; }
-    if (picked.length === 0) { toast.error(t("needRole")); return; }
+    const person = name.trim();
+    if (!person) { toast.error(t("needPersonName")); return null; }
+    if (!/^\S+@\S+\.\S+$/.test(address)) { toast.error(t("badEmail")); return null; }
+    if (picked.length === 0) { toast.error(t("needRole")); return null; }
+    return { address, person };
+  }
+
+  function openReview() {
+    if (!formReady()) return;
+    setReviewing(true);
+  }
+
+  async function invite() {
+    const ready = formReady();
+    if (!ready) return;
+    const { address, person } = ready;
     setSending(true);
     try {
       const result = await sendInvite({
-        data: { email: address, name: name.trim(), roles: picked, origin: window.location.origin },
+        data: { email: address, name: person, roles: picked, origin: window.location.origin, language: lang },
       });
       const key = result.status === "invited" ? "invited" : result.status === "updated" ? "inviteUpdated" : "inviteNoEmail";
-      toast.success(fill(t(key), { email: address }));
+      toast.success(`${fill(t(key), { email: address })} ${t(result.copied ? "inviteCopied" : "inviteNotCopied")}`);
       setEmail("");
       setName("");
+      setReviewing(false);
       refresh("invites", "roles", "profiles");
     } catch (error) {
       const primary = picked.includes("performer") ? "performer" : picked[0]!;
@@ -79,6 +154,7 @@ function AdminPage() {
         toast.message(t("inviteNoEmail"));
         setEmail("");
         setName("");
+        setReviewing(false);
         refresh("invites");
       }
     } finally {
@@ -86,17 +162,26 @@ function AdminPage() {
     }
   }
 
-  async function removeRole(id: string) {
-    await supabase.from("user_roles").delete().eq("id", id);
-    refresh("roles");
-  }
-  async function addRole(userId: string, role: AssignableRole) {
-    const { error } = await supabase.from("user_roles").insert({ user_id: userId, role });
-    if (error) toast.error(error.message);
+  async function changeRole(userId: string, role: AssignableRole, grant: boolean) {
+    try {
+      await setPersonRole({ data: { userId, role, grant } });
+    } catch (error) {
+      const result = grant
+        ? await supabase.from("user_roles").insert({ user_id: userId, role })
+        : await supabase.from("user_roles").delete().eq("user_id", userId).eq("role", role);
+      if (result.error && !/duplicate|unique/i.test(result.error.message)) {
+        toast.error(error instanceof Error ? error.message : result.error.message);
+      }
+    }
     refresh("roles");
   }
   async function removeInvite(address: string) {
-    await supabase.from("invites").delete().eq("email", address);
+    try {
+      await discardInvite({ data: { email: address } });
+    } catch (error) {
+      const { error: fallback } = await supabase.from("invites").delete().eq("email", address);
+      if (fallback) toast.error(error instanceof Error ? error.message : fallback.message);
+    }
     refresh("invites");
   }
 
@@ -125,9 +210,24 @@ function AdminPage() {
               </label>
             ))}
           </div>
-          <div>
-            <Button onClick={invite} disabled={sending}>{sending ? t("inviting") : t("invite")}</Button>
-          </div>
+          {!reviewing ? (
+            <div>
+              <Button onClick={openReview} disabled={sending}>{t("invite")}</Button>
+            </div>
+          ) : (
+            <InvitationPreview
+              name={name.trim()}
+              email={email.trim().toLowerCase()}
+              roles={picked}
+              language={lang}
+              sending={sending}
+              onCancel={() => setReviewing(false)}
+              onSend={invite}
+              previewLabel={t("invitePreview")}
+              cancelLabel={t("cancel")}
+              sendLabel={sending ? t("inviting") : t("sendLetter")}
+            />
+          )}
         </div>
         <p className="mt-3 text-xs text-muted-foreground">{t("roleHint")}</p>
         {pending.length > 0 && (
@@ -157,7 +257,7 @@ function AdminPage() {
                   {ASSIGNABLE_ROLES.map((role) => {
                     const row = mine.find((item) => item.role === role);
                     return (
-                      <Button key={role} size="sm" variant={row ? "default" : "outline"} onClick={() => (row ? removeRole(row.id) : addRole(profile.id, role))}>
+                      <Button key={role} size="sm" variant={row ? "default" : "outline"} onClick={() => changeRole(profile.id, role, !row)}>
                         {t(ROLE_LABEL[role])}
                       </Button>
                     );

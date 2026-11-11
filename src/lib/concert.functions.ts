@@ -1,13 +1,15 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { isAssignableRole, type AssignableRole } from "@/lib/roles";
+import { inviteLetter, landingPageUrl } from "@/lib/invite-letter";
+import { isAssignableRole, rolesGrantedByAdmin, type AssignableRole } from "@/lib/roles";
 
 const InviteInput = z.object({
   email: z.string().trim().toLowerCase().email(),
   name: z.string().trim().min(1).max(80),
   roles: z.array(z.enum(["performer", "manager", "announcer"])).min(1).max(3),
   origin: z.string().url(),
+  language: z.enum(["en", "he"]),
 });
 
 const ItemInput = z.object({
@@ -15,6 +17,16 @@ const ItemInput = z.object({
   piece_id: z.string().uuid().nullable(),
   break_minutes: z.number().int().min(0).max(240),
   position: z.number().int().min(0).max(500),
+});
+
+const RoleChangeInput = z.object({
+  userId: z.string().uuid(),
+  role: z.enum(["performer", "manager", "announcer"]),
+  grant: z.boolean(),
+});
+
+const RemoveInviteInput = z.object({
+  email: z.string().trim().toLowerCase().email(),
 });
 
 const WriteInput = z.discriminatedUnion("kind", [
@@ -56,6 +68,25 @@ async function rolesFor(userId: string): Promise<Set<RoleName>> {
   return new Set((data ?? []).map((row) => row.role));
 }
 
+async function requireAdmin(userId: string) {
+  const roles = await rolesFor(userId);
+  if (!roles.has("admin")) throw new Error("Only the admin can manage people.");
+}
+
+async function rememberRoles(userId: string, roles: AssignableRole[], name?: string) {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const current = await supabaseAdmin.auth.admin.getUserById(userId);
+  const user = current.data.user;
+  const userMetadata = { ...(user?.user_metadata ?? {}) };
+  delete userMetadata["roles"];
+  if (name) userMetadata["full_name"] = name;
+  const { error } = await supabaseAdmin.auth.admin.updateUserById(userId, {
+    user_metadata: userMetadata,
+    app_metadata: { ...(user?.app_metadata ?? {}), roles },
+  });
+  if (error) throw new Error(error.message);
+}
+
 async function grantRoles(userId: string, roles: AssignableRole[]) {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   for (const role of roles) {
@@ -71,10 +102,13 @@ export const claimRoles = createServerFn({ method: "POST" })
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
       const { data, error } = await supabaseAdmin.auth.admin.getUserById(context.userId);
       if (error || !data.user) return { ok: false as const };
-      const metadata = data.user.user_metadata ?? {};
-      const listed = metadata["roles"];
-      const roles = Array.isArray(listed) ? listed.filter((role): role is AssignableRole => typeof role === "string" && isAssignableRole(role)) : [];
+      let roles = rolesGrantedByAdmin(data.user.app_metadata);
+      if (!roles.length && data.user.email) {
+        const invite = await supabaseAdmin.from("invites").select("role").ilike("email", data.user.email).maybeSingle();
+        if (invite.data && isAssignableRole(invite.data.role)) roles = [invite.data.role];
+      }
       if (roles.length) await grantRoles(context.userId, roles);
+      const metadata = data.user.user_metadata ?? {};
       const fullName = metadata["full_name"];
       const name = typeof fullName === "string" ? fullName.trim() : "";
       if (name) {
@@ -90,8 +124,7 @@ export const sendInvite = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => parse(InviteInput, input))
   .handler(async ({ data, context }) => {
-    const roles = await rolesFor(context.userId);
-    if (!roles.has("admin")) throw new Error("Only the admin can invite.");
+    await requireAdmin(context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const redirectTo = `${originOf(data.origin)}/auth`;
     const uniqueRoles = [...new Set(data.roles)];
@@ -105,7 +138,7 @@ export const sendInvite = createServerFn({ method: "POST" })
     let emailed = false;
 
     const invited = await supabaseAdmin.auth.admin.inviteUserByEmail(data.email, {
-      data: { full_name: data.name, roles: uniqueRoles },
+      data: { full_name: data.name },
       redirectTo,
     });
     if (!invited.error && invited.data.user) {
@@ -116,9 +149,6 @@ export const sendInvite = createServerFn({ method: "POST" })
       const { data: profile } = await supabaseAdmin.from("profiles").select("id").ilike("email", data.email).maybeSingle();
       if (profile) {
         userId = profile.id;
-        await supabaseAdmin.auth.admin.updateUserById(userId, {
-          user_metadata: { full_name: data.name, roles: uniqueRoles },
-        });
         const otp = await supabaseAdmin.auth.signInWithOtp({
           email: data.email,
           options: { emailRedirectTo: redirectTo },
@@ -128,6 +158,7 @@ export const sendInvite = createServerFn({ method: "POST" })
     }
 
     if (userId) {
+      await rememberRoles(userId, uniqueRoles, data.name);
       await grantRoles(userId, uniqueRoles);
       await supabaseAdmin.from("profiles").upsert({
         id: userId,
@@ -137,7 +168,97 @@ export const sendInvite = createServerFn({ method: "POST" })
     }
 
     const status = !userId ? "saved" : emailed ? (created ? "invited" : "updated") : "saved";
-    return { status } as const;
+    const letter = inviteLetter({
+      name: data.name,
+      email: data.email,
+      roles: uniqueRoles,
+      landingUrl: landingPageUrl(originOf(data.origin)),
+      language: data.language,
+    });
+    const copied = await sendInvitationCopy({
+      to: data.email,
+      cc: await adminEmail(context.userId, context.claims),
+      subject: letter.subject,
+      text: letter.text,
+      html: letter.html,
+    });
+    return { status, copied } as const;
+  });
+
+async function adminEmail(userId: string, claims: { email?: unknown }): Promise<string | null> {
+  const claimed = typeof claims.email === "string" ? claims.email.trim().toLowerCase() : "";
+  if (claimed.includes("@")) return claimed;
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const adminUser = await supabaseAdmin.auth.admin.getUserById(userId);
+  const email = adminUser.data.user?.email?.trim().toLowerCase() ?? "";
+  return email.includes("@") ? email : null;
+}
+
+async function sendInvitationCopy(input: {
+  to: string;
+  cc: string | null;
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<boolean> {
+  const key = process.env["LOVABLE_API_KEY"];
+  const from = process.env["LOVABLE_EMAIL_FROM"]?.trim();
+  const domain = process.env["LOVABLE_SENDER_DOMAIN"]?.trim() || from?.match(/@([^@>\s]+)/)?.[1];
+  if (!key || !from || !domain) return false;
+  try {
+    const { sendLovableEmail } = await import("@lovable.dev/email-js");
+    const cc = input.cc && input.cc !== input.to ? [input.cc] : undefined;
+    await sendLovableEmail(
+      {
+        to: input.to,
+        ...(cc ? { cc } : {}),
+        from,
+        sender_domain: domain,
+        subject: input.subject,
+        html: input.html,
+        text: input.text,
+        purpose: "transactional",
+        label: "invite",
+        idempotency_key: `invite-${input.to}-${crypto.randomUUID()}`,
+      },
+      { apiKey: key },
+    );
+    return Boolean(cc);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Invitation copy failed");
+    return false;
+  }
+}
+
+export const setPersonRole = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => parse(RoleChangeInput, input))
+  .handler(async ({ data, context }) => {
+    await requireAdmin(context.userId);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    if (data.grant) {
+      const { error } = await supabaseAdmin.from("user_roles").insert({ user_id: data.userId, role: data.role });
+      if (error && !/duplicate|unique/i.test(error.message)) throw new Error(error.message);
+    } else {
+      const removed = await supabaseAdmin.from("user_roles").delete().eq("user_id", data.userId).eq("role", data.role);
+      if (removed.error) throw new Error(removed.error.message);
+    }
+    const listed = await supabaseAdmin.from("user_roles").select("role").eq("user_id", data.userId);
+    if (listed.error) throw new Error(listed.error.message);
+    const roles = (listed.data ?? []).map((row) => row.role).filter((role): role is AssignableRole => isAssignableRole(role));
+    await rememberRoles(data.userId, roles);
+    return { ok: true as const };
+  });
+
+export const discardInvite = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => parse(RemoveInviteInput, input))
+  .handler(async ({ data, context }) => {
+    await requireAdmin(context.userId);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const removed = await supabaseAdmin.from("invites").delete().eq("email", data.email);
+    if (removed.error) throw new Error(removed.error.message);
+    return { ok: true as const };
   });
 
 export const writeProgram = createServerFn({ method: "POST" })

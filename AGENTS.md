@@ -30,8 +30,8 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## Project rules
-- Access is role-based via `public.user_roles`. Admin stays with the admin already chosen. Performer, manager, and announcer can be combined. Performers and managers shape the program; an announcer writes the opening words. A signed-in user with no role sees a waiting screen. Why: the admin decides who plans the concert.
-- An invite stores the email and one role for the signup trigger, and the server also creates the account, keeps the invited name, and sends a sign-in email. Extra roles are stored on the account and applied when they sign in. Why: the admin invites by name and email.
+- Access is role-based via `public.user_roles`. Only the admin can open the people page, send invites, or assign roles. Admin stays with the admin already chosen. Performer, manager, and announcer can be combined. Performers and managers shape the program; an announcer writes the opening words. A signed-in user with no role sees a waiting screen. Why: the admin decides who plans the concert.
+- An invite stores the email and one role for the signup trigger, and the server also creates the account, keeps the invited name, and sends a sign-in email. Before that mail goes out, the admin sees the invitation letter, including the landing-page address, and can cancel or send. The same letter is sent to the invited person and copied to the admin. Extra roles are stored on the account and applied when they sign in. Why: the admin invites by name and email, and can see what left.
 - Named program versions are JSON files in the private `audio` bucket under `program-versions/`. The person who created a version, or the admin, can discard it. The active version is mirrored into `program_items`. Why: several orders can be compared without a schema change.
 - Concert timing logic lives in `src/lib/timeline.ts` with tests in `src/test/timeline.test.ts`. Why: one place for duration math.
 - Audio files live in the private `audio` storage bucket and play through signed URLs. Why: recordings are members-only.

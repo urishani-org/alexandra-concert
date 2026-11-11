@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { en, he } from "@/lib/messages";
-import { ASSIGNABLE_ROLES, canDiscardVersion, canManageProgram, isPermutation } from "@/lib/roles";
+import { ASSIGNABLE_ROLES, canDiscardVersion, canManageProgram, isPermutation, rolesGrantedByAdmin } from "@/lib/roles";
 
 describe("roles", () => {
   it("lets performers shape the program and keeps admin off the invite list", () => {
@@ -8,6 +8,13 @@ describe("roles", () => {
     expect(canManageProgram(["announcer"])).toBe(false);
     expect(canManageProgram(["manager"])).toBe(true);
     expect(ASSIGNABLE_ROLES).not.toContain("admin");
+  });
+
+  it("grants only roles the admin stored, never admin and never a self-edited list", () => {
+    expect(rolesGrantedByAdmin({ roles: ["performer", "admin", "manager"] })).toEqual(["performer", "manager"]);
+    expect(rolesGrantedByAdmin({ full_name: "Noa", roles: ["announcer"] })).toEqual(["announcer"]);
+    expect(rolesGrantedByAdmin(null)).toEqual([]);
+    expect(rolesGrantedByAdmin({ roles: "manager" })).toEqual([]);
   });
 
   it("lets the original owner or the admin discard a version", () => {

@@ -1,0 +1,52 @@
+import { en, fill, he, type Lang } from "@/lib/messages";
+import { ASSIGNABLE_ROLES, type AssignableRole } from "@/lib/roles";
+
+const ROLE_KEY = {
+  performer: "rolePerformer",
+  manager: "roleManager",
+  announcer: "roleAnnouncer",
+} as const;
+
+export function landingPageUrl(origin: string): string {
+  const url = new URL(origin);
+  url.pathname = "/";
+  url.search = "";
+  url.hash = "";
+  return url.toString();
+}
+
+export function inviteLetter(input: {
+  name: string;
+  email: string;
+  roles: readonly AssignableRole[];
+  landingUrl: string;
+  language: Lang;
+}): { subject: string; text: string; html: string } {
+  const messages = input.language === "he" ? he : en;
+  const roles = ASSIGNABLE_ROLES.filter((role) => input.roles.includes(role))
+    .map((role) => messages[ROLE_KEY[role]])
+    .join(", ");
+  const values = {
+    name: input.name.trim(),
+    email: input.email.trim(),
+    roles,
+    url: input.landingUrl,
+  };
+  const subject = fill(messages.inviteSubject, values);
+  const text = fill(messages.inviteBody, values);
+  const escaped = escapeHtml(text);
+  const escapedUrl = escapeHtml(input.landingUrl);
+  const linked = escaped.replace(
+    escapedUrl,
+    `<a href="${escapedUrl}">${escapedUrl}</a>`,
+  );
+  return { subject, text, html: `<div>${linked.replace(/\n/g, "<br>")}</div>` };
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
