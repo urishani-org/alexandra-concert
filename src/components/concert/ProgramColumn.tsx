@@ -277,6 +277,7 @@ export function ProgramColumn({
             purpose="opening"
             allowOriginal
             saveLabel={t("saveOpeningWords")}
+            saveDisabled={openingDraft === openingRecord.text}
             onSave={() => saveOpening({
               ...openingRecord,
               phase: "draft",

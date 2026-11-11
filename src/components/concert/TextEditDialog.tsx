@@ -25,6 +25,7 @@ export function TextEditDialog({
   onSave,
   saveLabel,
   saving,
+  saveDisabled,
   purpose,
   allowOriginal,
   originalContext,
@@ -38,6 +39,7 @@ export function TextEditDialog({
   onSave: () => void;
   saveLabel: string;
   saving?: boolean;
+  saveDisabled?: boolean;
   purpose: Purpose;
   allowOriginal?: boolean;
   originalContext?: string;
@@ -106,7 +108,7 @@ export function TextEditDialog({
             {...(originalContext ? { originalContext } : {})}
           />
           <div className="flex shrink-0 justify-end">
-            <Button type="button" onClick={onSave} disabled={saving}>
+            <Button type="button" onClick={onSave} disabled={saving || saveDisabled}>
               {saveLabel}
             </Button>
           </div>
