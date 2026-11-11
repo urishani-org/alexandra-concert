@@ -59,12 +59,12 @@ export function TextEditDialog({
 
   return createPortal(
     <>
-      <button type="button" aria-label={t("closeSuggestions")} className="fixed inset-0 z-50 bg-black/50" onClick={requestClose} />
+      <button type="button" aria-label={t("closeSuggestions")} className="fixed inset-0 z-[60] bg-black/50" onClick={requestClose} />
       <section
         role="dialog"
         aria-modal
         aria-label={title}
-        className="fixed inset-3 z-50 flex flex-col gap-3 overflow-hidden rounded-xl border bg-background p-4 shadow-lg md:inset-6"
+        className="fixed inset-3 z-[60] flex flex-col gap-3 overflow-hidden rounded-xl border bg-background p-4 shadow-lg md:inset-6"
       >
         <div className="flex shrink-0 items-center justify-between gap-2">
           <h2 className="font-display text-2xl">{title}</h2>

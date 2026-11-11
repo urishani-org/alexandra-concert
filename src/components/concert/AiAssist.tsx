@@ -229,7 +229,7 @@ export function AiField({
             </Button>
             {allowOriginal && (
               <Button type="button" size="sm" variant="outline" onClick={prepare} disabled={busy !== null}>
-                {busy === "draft" ? t("working") : t("prepareOriginal")}
+                {busy === "draft" ? t("working") : purpose === "announcement" ? t("suggestSpeech") : t("prepareOriginal")}
               </Button>
             )}
             <Button type="button" size="sm" variant="ghost" onClick={acceptPending}>
@@ -237,10 +237,16 @@ export function AiField({
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">{t("aiCloseKeeps")}</p>
-          {draft && (
-            <div className="max-h-28 space-y-2 overflow-auto rounded-md bg-muted p-2">
-              <p className="whitespace-pre-wrap text-sm">{draft}</p>
-              <div className="flex gap-2">
+          {note && <p className="text-xs text-muted-foreground">{note}</p>}
+        </div>
+        <div className="min-h-0 flex-1 overflow-hidden">
+          {draft ? (
+            <div className="flex h-full min-h-0 flex-col">
+              <div className="min-h-0 flex-1 overflow-auto px-3 py-2">
+                <p className="mb-2 text-xs text-muted-foreground">{t("suggestedSpeech")}</p>
+                <p className="whitespace-pre-wrap text-sm leading-relaxed">{draft}</p>
+              </div>
+              <div className="flex shrink-0 gap-2 border-t px-3 py-2">
                 <Button type="button" size="sm" onClick={() => { onChange(draft); setDraft(null); clearMarks(); }}>
                   {t("useThis")}
                 </Button>
@@ -249,11 +255,7 @@ export function AiField({
                 </Button>
               </div>
             </div>
-          )}
-          {note && <p className="text-xs text-muted-foreground">{note}</p>}
-        </div>
-        <div className="min-h-0 flex-1 overflow-hidden">
-          {reviewing ? (
+          ) : reviewing ? (
             <div className="h-full overflow-auto">{markedText}</div>
           ) : (
             <Textarea

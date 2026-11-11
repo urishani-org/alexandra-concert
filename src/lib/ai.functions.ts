@@ -154,9 +154,9 @@ export const draftSpokenText = createServerFn({ method: "POST" })
       [
         data.purpose === "opening"
           ? "Write original opening words for a memorial concert."
-          : "Write original words to speak before one piece in a memorial concert.",
+          : "Write the words an announcer speaks before this one piece. The context names the piece. Mention that piece and its composer when they are given.",
         "The words should be warm, short, and speakable. Do not invent biographical facts, dates, or quotations.",
-        "If notes are provided, you may use them, but write original speech rather than copying them.",
+        "If notes are provided, you may draw on them, but write speakable words rather than copying them.",
         `Write in ${languageName(data.language)}.`,
         "Return only the speech. No title and no explanation.",
       ].join(" "),

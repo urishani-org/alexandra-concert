@@ -190,10 +190,23 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
     }
   }
 
+  const speechContext = [
+    title.trim() && `Piece: ${title.trim()}`,
+    composer.trim() && `Composer: ${composer.trim()}`,
+    duration.trim() && duration.trim() !== "0:00" ? `Length: ${duration.trim()}` : "",
+    taught ? "This piece was taught by Alexandra." : "",
+  ].filter(Boolean).join(" ");
+
   return (
     <>
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+      <DialogContent
+        className="max-h-[90vh] overflow-y-auto sm:max-w-lg"
+        onPointerDownOutside={(event) => { if (editingSpeech) event.preventDefault(); }}
+        onInteractOutside={(event) => { if (editingSpeech) event.preventDefault(); }}
+        onFocusOutside={(event) => { if (editingSpeech) event.preventDefault(); }}
+        onEscapeKeyDown={(event) => { if (editingSpeech) event.preventDefault(); }}
+      >
         <DialogHeader>
           <DialogTitle className="font-display text-2xl">{piece ? t("editPiece") : t("newPiece")}</DialogTitle>
         </DialogHeader>
@@ -288,7 +301,7 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
       onChange={setAnnouncement}
       purpose="announcement"
       allowOriginal
-      originalContext={[title, composer].filter(Boolean).join(" — ")}
+      {...(speechContext ? { originalContext: speechContext } : {})}
       saveLabel={savingSpeech ? t("working") : t("saveSpokenText")}
       saving={savingSpeech}
       saveDisabled={announcement === speechBaseline}
