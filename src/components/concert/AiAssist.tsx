@@ -252,13 +252,15 @@ export function AiField({
           )}
           {note && <p className="text-xs text-muted-foreground">{note}</p>}
         </div>
-        <div className="min-h-0 flex-1 overflow-auto">
-          {markedText ?? (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          {reviewing ? (
+            <div className="h-full overflow-auto">{markedText}</div>
+          ) : (
             <Textarea
               value={value}
               placeholder={placeholder}
               aria-label={ariaLabel}
-              className="min-h-[50vh] w-full resize-none border-0 shadow-none focus-visible:ring-0"
+              className="h-full min-h-0 w-full resize-none overflow-auto border-0 shadow-none focus-visible:ring-0"
               onChange={(event) => {
                 clearMarks();
                 onChange(event.target.value);

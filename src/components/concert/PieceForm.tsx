@@ -42,6 +42,7 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
   const [removeAudio, setRemoveAudio] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingSpeech, setEditingSpeech] = useState(false);
+  const [speechBaseline, setSpeechBaseline] = useState("");
   const [savingSpeech, setSavingSpeech] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
 
@@ -228,7 +229,7 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
           </div>
           <Field label={t("announceText")}>
             <p className="line-clamp-4 whitespace-pre-wrap text-sm text-muted-foreground">{announcement || t("openingEmpty")}</p>
-            <Button type="button" variant="outline" size="sm" onClick={() => setEditingSpeech(true)}>{t("editSpokenText")}</Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => { setSpeechBaseline(announcement); setEditingSpeech(true); }}>{t("editSpokenText")}</Button>
           </Field>
           <Field label={t("links")}>
             <AiField multiline rows={3} placeholder={t("linksPlaceholder")} value={links} onChange={setLinks} purpose="links" />
@@ -290,6 +291,8 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
       originalContext={[title, composer].filter(Boolean).join(" — ")}
       saveLabel={savingSpeech ? t("working") : t("saveSpokenText")}
       saving={savingSpeech}
+      saveDisabled={announcement === speechBaseline}
+      onDiscard={() => setAnnouncement(speechBaseline)}
       onSave={saveSpeech}
     />
     </>

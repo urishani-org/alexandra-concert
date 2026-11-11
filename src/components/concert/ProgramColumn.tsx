@@ -248,17 +248,19 @@ export function ProgramColumn({
           </div>
           <div className="flex items-center gap-1">
             <Setting compact label="" value={fmtDuration(settings.opening_sec)} editable={canManage || canAnnounce} onSave={(value) => { const seconds = parseDuration(value); if (seconds !== null) updateSettings({ opening_sec: seconds }); }} />
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              title={openingExpanded ? t("contractFrame") : t("expand")}
-              onClick={() => setOpeningExpanded((value) => !value)}
-            >
-              {openingExpanded ? <Minimize2 /> : <Maximize2 />}
-            </Button>
+            {!editingOpening && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7"
+                title={openingExpanded ? t("contractFrame") : t("expand")}
+                onClick={() => setOpeningExpanded((value) => !value)}
+              >
+                {openingExpanded ? <Minimize2 /> : <Maximize2 />}
+              </Button>
+            )}
             {mayEditOpening && (
-              <Button variant="ghost" size="icon" className="size-7" title={t("editOpening")} onClick={() => setEditingOpening((value) => !value)}>
+              <Button variant="ghost" size="icon" className="size-7" title={t("editOpening")} onClick={() => { setOpeningExpanded(true); setEditingOpening(true); }}>
                 <Pencil />
               </Button>
             )}
