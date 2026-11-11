@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyTextEdit, dropTextEdit, parseMarkedText } from "@/lib/text-edits";
+import { applyRemainingEdits, applyTextEdit, dropTextEdit, parseMarkedText } from "@/lib/text-edits";
 
 describe("parseMarkedText", () => {
   it("keeps the original text and records only the marked spans", () => {
@@ -22,6 +22,13 @@ describe("apply and ignore", () => {
     expect(applied.text).toBe("this cat sit");
     expect(applied.edits).toHaveLength(1);
     expect(applied.text.slice(applied.edits[0]!.start, applied.edits[0]!.end)).toBe("sit");
+  });
+
+  it("keeps ignored suggestions out and applies the rest", () => {
+    const source = "thes cat sit";
+    const edits = parseMarkedText(source, "⟦thes|this⟧ cat ⟦sit|sits⟧")!;
+    const kept = dropTextEdit(edits, edits[1]!.id);
+    expect(applyRemainingEdits(source, kept)).toBe("this cat sit");
   });
 
   it("drops a suggestion without changing the text", () => {

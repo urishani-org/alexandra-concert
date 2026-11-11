@@ -13,7 +13,7 @@ import { useI18n } from "@/lib/i18n";
 import { fill, programPieceCount } from "@/lib/messages";
 import { canChangeOpeningPhase, canEditOpening, publishedOpening, type OpeningRecord } from "@/lib/opening";
 import { isPermutation } from "@/lib/roles";
-import { AiField } from "./AiAssist";
+import { TextEditDialog } from "./TextEditDialog";
 import { PieceDetails } from "./PieceDetails";
 import { ProgramVersionBar } from "./ProgramVersionBar";
 import type { VersionFile, VersionIndex } from "@/lib/program-versions";
@@ -264,43 +264,47 @@ export function ProgramColumn({
             {authorName && openingRecord.phase === "draft" && <span>{fill(t("openingBy"), { name: authorName })}</span>}
           </div>
         )}
-        {editingOpening && mayEditOpening ? (
-          <div className="mt-2 space-y-2">
-            <AiField multiline rows={5} value={openingDraft} onChange={setOpeningDraft} purpose="opening" allowOriginal />
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button size="sm" onClick={() => saveOpening({
-                ...openingRecord,
-                phase: "draft",
-                visible: openingRecord.phase === "final" ? false : openingRecord.visible,
-                authorId: openingRecord.phase === "final" ? (userId || "") : openingRecord.authorId,
-              }, true)}>{t("save")}</Button>
-            </div>
-          </div>
-        ) : (
-          <p className="mt-1 whitespace-pre-wrap text-sm italic text-muted-foreground">
-            {shownOpening || (mayEditOpening ? t("openingEmpty") : openingRecord.text ? t("openingHiddenBody") : t("openingEmpty"))}
-          </p>
-        )}
-        {(mayChangePhase || isAdmin || (mayEditOpening && (isAdmin || openingRecord.authorId === userId || !openingRecord.authorId))) && (
-          <div className="mt-2 flex flex-wrap gap-2">
-            {mayChangePhase && openingRecord.phase === "draft" && (
-              <Button size="sm" variant="outline" onClick={() => saveOpening({ ...openingRecord, phase: "final" }, true)}>{t("markFinal")}</Button>
-            )}
-            {mayChangePhase && openingRecord.phase === "final" && (
-              <Button size="sm" variant="outline" onClick={() => saveOpening({ ...openingRecord, phase: "draft", visible: false, authorId: userId || openingRecord.authorId }, true)}>{t("returnToDraft")}</Button>
-            )}
-            {isAdmin && !openingRecord.visible && (
-              <Button size="sm" variant="outline" onClick={() => saveOpening({ ...openingRecord, visible: true }, true)}>{t("makeVisible")}</Button>
-            )}
-            {isAdmin && openingRecord.visible && (
-              <Button size="sm" variant="outline" onClick={() => saveOpening({ ...openingRecord, visible: false }, true)}>{t("hideOpening")}</Button>
-            )}
-            {mayEditOpening && (isAdmin || !openingRecord.authorId || openingRecord.authorId === userId) && (
-              <Button size="sm" variant="ghost" onClick={() => saveOpening({ ...openingRecord, multiEdit: !openingRecord.multiEdit })}>
-                {openingRecord.multiEdit ? t("onlyAnnouncerEdits") : t("letOthersEdit")}
-              </Button>
-            )}
-          </div>
+        <p className="mt-1 whitespace-pre-wrap text-sm italic text-muted-foreground">
+          {shownOpening || (mayEditOpening ? t("openingEmpty") : openingRecord.text ? t("openingHiddenBody") : t("openingEmpty"))}
+        </p>
+        {mayEditOpening && (
+          <TextEditDialog
+            open={editingOpening}
+            onOpenChange={setEditingOpening}
+            title={t("openingWords")}
+            value={openingDraft}
+            onChange={setOpeningDraft}
+            purpose="opening"
+            allowOriginal
+            saveLabel={t("saveOpeningWords")}
+            onSave={() => saveOpening({
+              ...openingRecord,
+              phase: "draft",
+              visible: openingRecord.phase === "final" ? false : openingRecord.visible,
+              authorId: openingRecord.phase === "final" ? (userId || "") : openingRecord.authorId,
+            }, true)}
+            controls={
+              <>
+                {mayChangePhase && openingRecord.phase === "draft" && (
+                  <Button size="sm" variant="outline" onClick={() => saveOpening({ ...openingRecord, phase: "final" })}>{t("markFinal")}</Button>
+                )}
+                {mayChangePhase && openingRecord.phase === "final" && (
+                  <Button size="sm" variant="outline" onClick={() => saveOpening({ ...openingRecord, phase: "draft", visible: false, authorId: userId || openingRecord.authorId })}>{t("returnToDraft")}</Button>
+                )}
+                {isAdmin && !openingRecord.visible && (
+                  <Button size="sm" variant="outline" onClick={() => saveOpening({ ...openingRecord, visible: true })}>{t("makeVisible")}</Button>
+                )}
+                {isAdmin && openingRecord.visible && (
+                  <Button size="sm" variant="outline" onClick={() => saveOpening({ ...openingRecord, visible: false })}>{t("hideOpening")}</Button>
+                )}
+                {(isAdmin || !openingRecord.authorId || openingRecord.authorId === userId) && (
+                  <Button size="sm" variant="ghost" onClick={() => saveOpening({ ...openingRecord, multiEdit: !openingRecord.multiEdit })}>
+                    {openingRecord.multiEdit ? t("onlyAnnouncerEdits") : t("letOthersEdit")}
+                  </Button>
+                )}
+              </>
+            }
+          />
         )}
       </div>
 

@@ -54,6 +54,17 @@ export function applyTextEdit(text: string, edits: TextEdit[], id: string): { te
   };
 }
 
+/** Applies every suggestion that was not ignored. Later edits keep their place. */
+export function applyRemainingEdits(text: string, edits: TextEdit[]): string {
+  const sorted = [...edits].sort((left, right) => right.start - left.start);
+  let next = text;
+  for (const edit of sorted) {
+    if (edit.start < 0 || edit.end > next.length || edit.start > edit.end) continue;
+    next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
+  }
+  return next;
+}
+
 export function dropTextEdit(edits: TextEdit[], id: string): TextEdit[] {
   return edits.filter((item) => item.id !== id);
 }

@@ -11,6 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import type { Piece } from "@/lib/data";
 import { fmtDuration, parseDuration } from "@/lib/timeline";
 import { AiField } from "./AiAssist";
+import { TextEditDialog } from "./TextEditDialog";
 
 type Props = {
   open: boolean;
@@ -40,6 +41,8 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
   const [file, setFile] = useState<File | null>(null);
   const [removeAudio, setRemoveAudio] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [editingSpeech, setEditingSpeech] = useState(false);
+  const [savingSpeech, setSavingSpeech] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
 
   useEffect(() => {
@@ -55,6 +58,7 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
     setFile(null);
     setRemoveAudio(false);
     setReview(null);
+    setEditingSpeech(false);
   }, [open, piece]);
 
   async function reviewNames(nextTitle: string, nextComposer: string): Promise<Review> {
@@ -131,6 +135,25 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
     }
   }
 
+  async function saveSpeech() {
+    if (!piece) {
+      setEditingSpeech(false);
+      return;
+    }
+    setSavingSpeech(true);
+    try {
+      const { error } = await supabase.from("pieces").update({ announcement }).eq("id", piece.id);
+      if (error) throw error;
+      toast.success(t("saveSpokenText"));
+      onSaved();
+      setEditingSpeech(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("couldNotSave"));
+    } finally {
+      setSavingSpeech(false);
+    }
+  }
+
   async function save(choice?: "suggested" | "typed") {
     const nextTitle = title.trim();
     const nextComposer = composer.trim();
@@ -167,6 +190,7 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
   }
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
@@ -203,15 +227,8 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
             </Field>
           </div>
           <Field label={t("announceText")}>
-            <AiField
-              multiline
-              rows={4}
-              value={announcement}
-              onChange={setAnnouncement}
-              purpose="announcement"
-              allowOriginal
-              originalContext={[title, composer].filter(Boolean).join(" — ")}
-            />
+            <p className="line-clamp-4 whitespace-pre-wrap text-sm text-muted-foreground">{announcement || t("openingEmpty")}</p>
+            <Button type="button" variant="outline" size="sm" onClick={() => setEditingSpeech(true)}>{t("editSpokenText")}</Button>
           </Field>
           <Field label={t("links")}>
             <AiField multiline rows={3} placeholder={t("linksPlaceholder")} value={links} onChange={setLinks} purpose="links" />
@@ -262,6 +279,20 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <TextEditDialog
+      open={open && editingSpeech}
+      onOpenChange={setEditingSpeech}
+      title={t("announceText")}
+      value={announcement}
+      onChange={setAnnouncement}
+      purpose="announcement"
+      allowOriginal
+      originalContext={[title, composer].filter(Boolean).join(" — ")}
+      saveLabel={savingSpeech ? t("working") : t("saveSpokenText")}
+      saving={savingSpeech}
+      onSave={saveSpeech}
+    />
+    </>
   );
 }
 
