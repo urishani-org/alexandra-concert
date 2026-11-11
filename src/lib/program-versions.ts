@@ -1,8 +1,10 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { ProgramItem } from "@/lib/data";
+import { publishedOpening, type OpeningRecord } from "@/lib/opening";
 
 const FILE_PREFIX = "program-versions/files";
 const INDEX_PREFIX = "program-versions/indexes";
+const OPENING_PREFIX = "program-versions/opening";
 
 export type VersionItem = {
   id: string;
@@ -18,6 +20,7 @@ export type VersionFile = {
   updatedBy: string;
   updatedAt: string;
   openingAnnouncement: string;
+  opening?: OpeningRecord;
   items: VersionItem[];
 };
 
@@ -60,8 +63,8 @@ function stamp(): string {
   return `${String(Date.now()).padStart(16, "0")}-${crypto.randomUUID()}`;
 }
 
-async function listIndexes(): Promise<string[]> {
-  const { data, error } = await supabase.storage.from("audio").list(INDEX_PREFIX, { limit: 100 });
+async function listJson(prefix: string): Promise<string[]> {
+  const { data, error } = await supabase.storage.from("audio").list(prefix, { limit: 100 });
   if (error) {
     if (missing(error)) return [];
     throw new Error(error.message);
@@ -90,7 +93,7 @@ export function toProgramItems(items: VersionItem[]): ProgramItem[] {
 }
 
 export async function readIndex(): Promise<VersionIndex> {
-  const names = await listIndexes();
+  const names = await listJson(INDEX_PREFIX);
   const newest = names.at(-1);
   if (!newest) return EMPTY_INDEX;
   return (await readJson<VersionIndex>(`${INDEX_PREFIX}/${newest}`)) ?? EMPTY_INDEX;
@@ -99,7 +102,7 @@ export async function readIndex(): Promise<VersionIndex> {
 async function writeIndex(index: VersionIndex): Promise<void> {
   const name = `${stamp()}.json`;
   await insertJson(`${INDEX_PREFIX}/${name}`, index);
-  const names = await listIndexes();
+  const names = await listJson(INDEX_PREFIX);
   const older = names.filter((item) => item < name);
   if (older.length) {
     await supabase.storage.from("audio").remove(older.map((item) => `${INDEX_PREFIX}/${item}`));
@@ -135,6 +138,7 @@ export async function createVersion(input: {
   name: string;
   ownerId: string;
   openingAnnouncement: string;
+  opening?: OpeningRecord;
   items: VersionItem[];
 }): Promise<VersionFile> {
   const index = await readIndex();
@@ -145,8 +149,9 @@ export async function createVersion(input: {
     ownerId: input.ownerId,
     updatedBy: input.ownerId,
     updatedAt: now,
-    openingAnnouncement: input.openingAnnouncement,
+    openingAnnouncement: input.opening ? publishedOpening(input.opening) : input.openingAnnouncement,
     items: input.items,
+    ...(input.opening ? { opening: input.opening } : {}),
   };
   const path = `${FILE_PREFIX}/${file.id}-${crypto.randomUUID()}.json`;
   await insertJson(path, file);
@@ -159,7 +164,7 @@ export async function createVersion(input: {
 
 export async function updateVersion(
   id: string,
-  patch: Partial<Pick<VersionFile, "name" | "openingAnnouncement" | "items">> & { updatedBy: string },
+  patch: Partial<Pick<VersionFile, "name" | "openingAnnouncement" | "opening" | "items">> & { updatedBy: string },
 ): Promise<VersionFile> {
   const index = await readIndex();
   const currentMeta = index.versions.find((version) => version.id === id);
@@ -200,4 +205,21 @@ export async function discardVersion(id: string, userId: string, isAdmin: boolea
   await writeIndex(next);
   await supabase.storage.from("audio").remove([version.path]);
   return next;
+}
+
+export async function loadLooseOpening(): Promise<OpeningRecord | null> {
+  const names = await listJson(OPENING_PREFIX);
+  const newest = names.at(-1);
+  if (!newest) return null;
+  return readJson<OpeningRecord>(`${OPENING_PREFIX}/${newest}`);
+}
+
+export async function saveLooseOpening(record: OpeningRecord): Promise<void> {
+  const name = `${stamp()}.json`;
+  await insertJson(`${OPENING_PREFIX}/${name}`, record);
+  const names = await listJson(OPENING_PREFIX);
+  const older = names.filter((item) => item < name);
+  if (older.length) {
+    await supabase.storage.from("audio").remove(older.map((item) => `${OPENING_PREFIX}/${item}`));
+  }
 }

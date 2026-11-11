@@ -10,12 +10,15 @@ import { usePieces, useProfiles, useProgram, useRoles, useSettings, useInvalidat
 import { useI18n } from "@/lib/i18n";
 import { fill } from "@/lib/messages";
 import { canEditOthersPieces, canManageProgram } from "@/lib/roles";
+import { legacyOpening, publishedOpening, readOpening, type OpeningRecord } from "@/lib/opening";
 import {
   activateVersion,
   createVersion,
   discardVersion,
+  loadLooseOpening,
   loadVersions,
   readVersion,
+  saveLooseOpening,
   snapshotItems,
   toProgramItems,
   updateVersion,
@@ -53,6 +56,11 @@ function ConcertPage() {
     queryKey: ["program-versions"],
     queryFn: loadVersions,
     refetchInterval: 20000,
+  });
+  const looseOpening = useQuery({
+    queryKey: ["opening-state"],
+    queryFn: loadLooseOpening,
+    enabled: versions.isSuccess && !versions.data?.active,
   });
   const [hovered, setHovered] = useState<string | null>(null);
   const [form, setForm] = useState<{ owner: string; piece: Piece | null } | null>(null);
@@ -98,7 +106,7 @@ function ConcertPage() {
     try {
       await updateVersion(active.id, {
         items: snapshotItems(next),
-        openingAnnouncement: active.openingAnnouncement,
+        openingAnnouncement: publishedOpening(readOpening(active)),
         updatedBy: user.id,
       });
       await mirror(next);
@@ -107,32 +115,44 @@ function ConcertPage() {
     }
   }
 
-  async function saveOpening(text: string) {
+  async function saveOpening(next: OpeningRecord) {
+    const published = publishedOpening(next);
     if (active) {
       try {
         await updateVersion(active.id, {
-          openingAnnouncement: text,
+          opening: next,
+          openingAnnouncement: published,
           items: active.items,
           updatedBy: user.id,
         });
       } catch (error) {
         toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
       }
+    } else {
+      try {
+        await saveLooseOpening(next);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : t("couldNotSave"));
+      }
     }
     try {
-      await syncOpening(text, viaServer);
+      await syncOpening(published, viaServer);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("couldNotSave"));
     }
-    refresh("program-versions", "settings");
+    refresh("program-versions", "opening-state", "settings");
   }
 
   async function createNamedVersion(name: string) {
     try {
+      const currentOpening = active
+        ? readOpening(active)
+        : (looseOpening.data ?? legacyOpening(settings.data?.opening_announcement ?? ""));
       await createVersion({
         name,
         ownerId: user.id,
-        openingAnnouncement: active?.openingAnnouncement ?? settings.data?.opening_announcement ?? "",
+        openingAnnouncement: publishedOpening(currentOpening),
+        opening: currentOpening,
         items: snapshotItems(displayed),
       });
       toast.success(t("versionSaved"));
@@ -147,13 +167,13 @@ function ConcertPage() {
       if (active) {
         await updateVersion(active.id, {
           items: snapshotItems(displayed),
-          openingAnnouncement: active.openingAnnouncement,
+          openingAnnouncement: publishedOpening(readOpening(active)),
           updatedBy: user.id,
         });
       }
       await activateVersion(id);
       const next = await readVersion(id);
-      if (next) await mirror(toProgramItems(next.items), next.openingAnnouncement);
+      if (next) await mirror(toProgramItems(next.items), publishedOpening(readOpening(next)));
       else refresh("program-versions");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
@@ -179,7 +199,7 @@ function ConcertPage() {
       if (nextIndex.activeId) {
         const next = await readVersion(nextIndex.activeId);
         if (next) {
-          await mirror(toProgramItems(next.items), next.openingAnnouncement);
+          await mirror(toProgramItems(next.items), publishedOpening(readOpening(next)));
           return;
         }
       }
@@ -280,12 +300,13 @@ function ConcertPage() {
               settings={settings.data}
               canManage={canManage}
               canAnnounce={canAnnounce}
+              roles={myRoles}
               hovered={hovered}
               setHovered={setHovered}
               refresh={refresh}
               onItems={active ? saveItems : undefined}
-              openingText={active?.openingAnnouncement}
-              onSaveOpening={active ? saveOpening : undefined}
+              opening={active ? readOpening(active) : (looseOpening.data ?? legacyOpening(settings.data?.opening_announcement ?? ""))}
+              onSaveOpening={versions.isSuccess ? saveOpening : undefined}
               versions={versions.data?.index ?? { activeId: null, versions: [] }}
               activeVersion={active}
               userId={user.id}

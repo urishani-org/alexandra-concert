@@ -11,6 +11,7 @@ import { suggestProgramOrder } from "@/lib/ai.functions";
 import { writeProgram } from "@/lib/concert.functions";
 import { useI18n } from "@/lib/i18n";
 import { fill, programPieceCount } from "@/lib/messages";
+import { canChangeOpeningPhase, canEditOpening, publishedOpening, type OpeningRecord } from "@/lib/opening";
 import { isPermutation } from "@/lib/roles";
 import { AiField } from "./AiAssist";
 import { PieceDetails } from "./PieceDetails";
@@ -24,12 +25,13 @@ type Props = {
   settings: Settings;
   canManage: boolean;
   canAnnounce: boolean;
+  roles?: string[];
   hovered: string | null;
   setHovered: (id: string | null) => void;
   refresh: (...k: string[]) => void;
   onItems?: ((next: ProgramItem[]) => Promise<void>) | undefined;
-  openingText?: string | undefined;
-  onSaveOpening?: ((text: string) => Promise<void>) | undefined;
+  opening?: OpeningRecord;
+  onSaveOpening?: ((next: OpeningRecord) => Promise<void>) | undefined;
   versions?: VersionIndex;
   activeVersion?: VersionFile | null;
   userId?: string;
@@ -48,11 +50,12 @@ export function ProgramColumn({
   settings,
   canManage,
   canAnnounce,
+  roles = [],
   hovered,
   setHovered,
   refresh,
   onItems,
-  openingText,
+  opening,
   onSaveOpening,
   versions,
   activeVersion,
@@ -67,13 +70,19 @@ export function ProgramColumn({
   const { lang, t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const [editingOpening, setEditingOpening] = useState(false);
-  const sourceOpening = openingText ?? settings.opening_announcement;
-  const [opening, setOpening] = useState(sourceOpening);
+  const openingRecord: OpeningRecord = opening ?? {
+    text: settings.opening_announcement,
+    phase: settings.opening_announcement ? "final" : "draft",
+    visible: Boolean(settings.opening_announcement),
+    multiEdit: false,
+    authorId: "",
+  };
+  const [openingDraft, setOpeningDraft] = useState(openingRecord.text);
   const [suggestion, setSuggestion] = useState<{ order: string[]; reason: string } | null>(null);
   const [suggesting, setSuggesting] = useState(false);
   useEffect(() => {
-    if (!editingOpening) setOpening(sourceOpening);
-  }, [sourceOpening, editingOpening]);
+    if (!editingOpening) setOpeningDraft(openingRecord.text);
+  }, [openingRecord.text, editingOpening]);
 
   const { rows, totalSec } = computeTimeline(items, pieces, settings.opening_sec, settings.changeover_sec);
   const rowById = new Map(rows.map((row) => [row.itemId, row]));
@@ -145,11 +154,18 @@ export function ProgramColumn({
     await persist(items.map((item) => (item.id === id ? { ...item, break_minutes: minutes } : item)));
   }
 
-  async function saveOpening() {
-    if (onSaveOpening) await onSaveOpening(opening);
-    else await updateSettings({ opening_announcement: opening });
-    setEditingOpening(false);
+  async function saveOpening(next: OpeningRecord, closeEditor = false) {
+    const text = editingOpening ? openingDraft : next.text;
+    const record = { ...next, text, authorId: next.authorId || userId || "" };
+    if (onSaveOpening) await onSaveOpening(record);
+    else await updateSettings({ opening_announcement: publishedOpening(record) });
+    if (closeEditor) setEditingOpening(false);
   }
+
+  const mayEditOpening = userId ? canEditOpening(roles, userId, openingRecord) : false;
+  const mayChangePhase = canChangeOpeningPhase(roles);
+  const shownOpening = mayEditOpening ? openingRecord.text : publishedOpening(openingRecord);
+  const authorName = openingRecord.authorId ? profiles.get(openingRecord.authorId)?.display_name : "";
 
   async function suggest() {
     const playable = items.filter((item) => item.kind === "break" || item.piece_id);
@@ -234,24 +250,57 @@ export function ProgramColumn({
           </div>
           <div className="flex items-center gap-1">
             <Setting compact label="" value={fmtDuration(settings.opening_sec)} editable={canManage || canAnnounce} onSave={(value) => { const seconds = parseDuration(value); if (seconds !== null) updateSettings({ opening_sec: seconds }); }} />
-            {(canManage || canAnnounce) && (
+            {mayEditOpening && (
               <Button variant="ghost" size="icon" className="size-7" title={t("editOpening")} onClick={() => setEditingOpening((value) => !value)}>
                 <Pencil />
               </Button>
             )}
           </div>
         </div>
-        {editingOpening ? (
+        {mayEditOpening && (
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <span className="rounded-md bg-background px-2 py-0.5">{openingRecord.phase === "final" ? t("openingFinal") : t("openingDraft")}</span>
+            {!openingRecord.visible && <span>{t("openingHiddenNote")}</span>}
+            {authorName && openingRecord.phase === "draft" && <span>{fill(t("openingBy"), { name: authorName })}</span>}
+          </div>
+        )}
+        {editingOpening && mayEditOpening ? (
           <div className="mt-2 space-y-2">
-            <AiField multiline rows={5} value={opening} onChange={setOpening} purpose="opening" allowOriginal />
-            <div className="flex justify-end">
-              <Button size="sm" onClick={saveOpening}>{t("save")}</Button>
+            <AiField multiline rows={5} value={openingDraft} onChange={setOpeningDraft} purpose="opening" allowOriginal />
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button size="sm" onClick={() => saveOpening({
+                ...openingRecord,
+                phase: "draft",
+                visible: openingRecord.phase === "final" ? false : openingRecord.visible,
+                authorId: openingRecord.phase === "final" ? (userId || "") : openingRecord.authorId,
+              }, true)}>{t("save")}</Button>
             </div>
           </div>
         ) : (
           <p className="mt-1 whitespace-pre-wrap text-sm italic text-muted-foreground">
-            {sourceOpening || t("openingEmpty")}
+            {shownOpening || (mayEditOpening ? t("openingEmpty") : openingRecord.text ? t("openingHiddenBody") : t("openingEmpty"))}
           </p>
+        )}
+        {(mayChangePhase || isAdmin || (mayEditOpening && (isAdmin || openingRecord.authorId === userId || !openingRecord.authorId))) && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {mayChangePhase && openingRecord.phase === "draft" && (
+              <Button size="sm" variant="outline" onClick={() => saveOpening({ ...openingRecord, phase: "final" }, true)}>{t("markFinal")}</Button>
+            )}
+            {mayChangePhase && openingRecord.phase === "final" && (
+              <Button size="sm" variant="outline" onClick={() => saveOpening({ ...openingRecord, phase: "draft", visible: false, authorId: userId || openingRecord.authorId }, true)}>{t("returnToDraft")}</Button>
+            )}
+            {isAdmin && !openingRecord.visible && (
+              <Button size="sm" variant="outline" onClick={() => saveOpening({ ...openingRecord, visible: true }, true)}>{t("makeVisible")}</Button>
+            )}
+            {isAdmin && openingRecord.visible && (
+              <Button size="sm" variant="outline" onClick={() => saveOpening({ ...openingRecord, visible: false }, true)}>{t("hideOpening")}</Button>
+            )}
+            {mayEditOpening && (isAdmin || !openingRecord.authorId || openingRecord.authorId === userId) && (
+              <Button size="sm" variant="ghost" onClick={() => saveOpening({ ...openingRecord, multiEdit: !openingRecord.multiEdit })}>
+                {openingRecord.multiEdit ? t("onlyAnnouncerEdits") : t("letOthersEdit")}
+              </Button>
+            )}
+          </div>
         )}
       </div>
 
