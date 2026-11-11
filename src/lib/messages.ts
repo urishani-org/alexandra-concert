@@ -181,7 +181,7 @@ export const he: Record<MessageKey, string> = {
 
   landingEyebrow: "הקונצרט השנתי",
   landingTitle: "לזכרה של אלכסנדרה",
-  landingIntro: "הנגנים אוספים את היצירות, ויחד מעצבים את תוכנית הערב.",
+  landingIntro: "הכנת רשימת יצירות של המבצעים ועיצוב משותף של תוכנית הערב.",
   enter: "אל התוכנית",
 
   authEyebrow: "הקונצרט השנתי",
