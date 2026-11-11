@@ -391,7 +391,7 @@ export const he: Record<MessageKey, string> = {
   needRole: "בחרו לפחות תפקיד אחד.",
   needPersonName: "כתבו את שם האדם.",
   badEmail: "כתבו כתובת דואר תקינה.",
-  rolePerformer: "נגן",
+  rolePerformer: "מבצע",
   roleManager: "מנהל תוכנית",
   roleAnnouncer: "כרוז",
   roleAdmin: "מנהל ראשי",
