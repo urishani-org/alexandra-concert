@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LogOut, Users } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -12,16 +12,24 @@ import { fill } from "@/lib/messages";
 import { canEditOthersPieces, canManageProgram } from "@/lib/roles";
 import { legacyOpening, publishedOpening, readOpening, type OpeningRecord } from "@/lib/opening";
 import {
+  activateOpeningVersion,
   activateVersion,
+  createOpeningVersion,
   createVersion,
+  discardOpeningVersion,
   discardVersion,
   loadLooseOpening,
+  loadOpeningVersions,
   loadVersions,
+  readOpeningVersion,
   readVersion,
   saveLooseOpening,
   snapshotItems,
   toProgramItems,
+  updateOpeningVersion,
   updateVersion,
+  type OpeningVersionFile,
+  type VersionIndex,
 } from "@/lib/program-versions";
 import { syncOpening, syncProgramItems } from "@/lib/sync-program";
 import { PerformerList } from "@/components/concert/PerformerList";
@@ -57,10 +65,15 @@ function ConcertPage() {
     queryFn: loadVersions,
     refetchInterval: 20000,
   });
+  const openingVersions = useQuery({
+    queryKey: ["opening-versions"],
+    queryFn: loadOpeningVersions,
+    refetchInterval: 20000,
+  });
   const looseOpening = useQuery({
     queryKey: ["opening-state"],
     queryFn: loadLooseOpening,
-    enabled: versions.isSuccess && !versions.data?.active,
+    enabled: openingVersions.isSuccess && !openingVersions.data?.active,
   });
   const [hovered, setHovered] = useState<string | null>(null);
   const [form, setForm] = useState<{ owner: string; piece: Piece | null } | null>(null);
@@ -73,7 +86,28 @@ function ConcertPage() {
   const canAnnounce = myRoles.includes("announcer");
   const viaServer = canManage && !isAdmin && !myRoles.includes("manager");
   const active = versions.data?.active ?? null;
+  const activeOpening = openingVersions.data?.active ?? null;
   const displayed = active ? toProgramItems(active.items) : (program.data ?? []);
+  const carriedOpening = useRef<OpeningRecord | null>(null);
+  if (!activeOpening && !looseOpening.data && active && carriedOpening.current === null) {
+    const record = readOpening(active);
+    if (record.text) carriedOpening.current = record;
+  }
+  const currentOpening: OpeningRecord = activeOpening
+    ? activeOpening.opening
+    : (looseOpening.data ?? carriedOpening.current ?? legacyOpening(settings.data?.opening_announcement ?? ""));
+  const copyingOpening = useRef(false);
+  useEffect(() => {
+    if (copyingOpening.current || activeOpening || looseOpening.data || !carriedOpening.current) return;
+    if (!openingVersions.isSuccess || !looseOpening.isFetched) return;
+    copyingOpening.current = true;
+    const record = carriedOpening.current;
+    void saveLooseOpening(record)
+      .then(() => qc.setQueryData(["opening-state"], record))
+      .catch(() => {
+        copyingOpening.current = false;
+      });
+  }, [activeOpening, looseOpening.data, looseOpening.isFetched, openingVersions.isSuccess, qc]);
 
   const pieceMap = useMemo(() => new Map((pieces.data ?? []).map((piece) => [piece.id, piece])), [pieces.data]);
   const profileMap = useMemo(() => new Map((profiles.data ?? []).map((profile) => [profile.id, profile])), [profiles.data]);
@@ -106,7 +140,6 @@ function ConcertPage() {
     try {
       await updateVersion(active.id, {
         items: snapshotItems(next),
-        openingAnnouncement: publishedOpening(readOpening(active)),
         updatedBy: user.id,
       });
       await mirror(next);
@@ -117,20 +150,19 @@ function ConcertPage() {
 
   async function saveOpening(next: OpeningRecord) {
     const published = publishedOpening(next);
-    if (active) {
+    if (activeOpening) {
       try {
-        await updateVersion(active.id, {
-          opening: next,
-          openingAnnouncement: published,
-          items: active.items,
-          updatedBy: user.id,
-        });
+        const saved = await updateOpeningVersion(activeOpening.id, { opening: next, updatedBy: user.id });
+        qc.setQueryData(["opening-versions"], (current: { index: VersionIndex; active: OpeningVersionFile | null } | undefined) =>
+          current ? { ...current, active: saved } : current,
+        );
       } catch (error) {
         toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
       }
     } else {
       try {
         await saveLooseOpening(next);
+        qc.setQueryData(["opening-state"], next);
       } catch (error) {
         toast.error(error instanceof Error ? error.message : t("couldNotSave"));
       }
@@ -140,19 +172,15 @@ function ConcertPage() {
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("couldNotSave"));
     }
-    refresh("program-versions", "opening-state", "settings");
+    refresh("opening-versions", "opening-state", "settings");
   }
 
   async function createNamedVersion(name: string) {
     try {
-      const currentOpening = active
-        ? readOpening(active)
-        : (looseOpening.data ?? legacyOpening(settings.data?.opening_announcement ?? ""));
       await createVersion({
         name,
         ownerId: user.id,
-        openingAnnouncement: publishedOpening(currentOpening),
-        opening: currentOpening,
+        openingAnnouncement: "",
         items: snapshotItems(displayed),
       });
       toast.success(t("versionSaved"));
@@ -167,13 +195,12 @@ function ConcertPage() {
       if (active) {
         await updateVersion(active.id, {
           items: snapshotItems(displayed),
-          openingAnnouncement: publishedOpening(readOpening(active)),
           updatedBy: user.id,
         });
       }
       await activateVersion(id);
       const next = await readVersion(id);
-      if (next) await mirror(toProgramItems(next.items), publishedOpening(readOpening(next)));
+      if (next) await mirror(toProgramItems(next.items));
       else refresh("program-versions");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
@@ -199,11 +226,65 @@ function ConcertPage() {
       if (nextIndex.activeId) {
         const next = await readVersion(nextIndex.activeId);
         if (next) {
-          await mirror(toProgramItems(next.items), publishedOpening(readOpening(next)));
+          await mirror(toProgramItems(next.items));
           return;
         }
       }
       refresh("program-versions", "program", "settings");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
+    }
+  }
+
+  async function createNamedOpening(name: string) {
+    try {
+      await createOpeningVersion({ name, ownerId: user.id, opening: currentOpening });
+      toast.success(t("versionSaved"));
+      refresh("opening-versions", "opening-state");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
+    }
+  }
+
+  async function selectOpening(id: string) {
+    try {
+      await activateOpeningVersion(id);
+      const next = await readOpeningVersion(id);
+      if (next) await syncOpening(publishedOpening(next.opening), viaServer);
+      refresh("opening-versions", "opening-state", "settings");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
+    }
+  }
+
+  async function renameOpening(name: string) {
+    if (!activeOpening) return;
+    try {
+      await updateOpeningVersion(activeOpening.id, { name, updatedBy: user.id });
+      refresh("opening-versions");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
+    }
+  }
+
+  async function removeOpening(id: string) {
+    const current = openingVersions.data?.index.versions.find((version) => version.id === id);
+    if (!current || !confirm(fill(t("discardConfirm"), { name: current.name }))) return;
+    try {
+      const nextIndex = await discardOpeningVersion(id, user.id, isAdmin);
+      toast.success(t("versionDiscarded"));
+      if (nextIndex.activeId) {
+        const next = await readOpeningVersion(nextIndex.activeId);
+        if (next) {
+          await syncOpening(publishedOpening(next.opening), viaServer);
+          refresh("opening-versions", "opening-state", "settings");
+          return;
+        }
+      }
+      const loose = await loadLooseOpening();
+      const fallback = loose ?? (active ? readOpening(active) : legacyOpening(settings.data?.opening_announcement ?? ""));
+      await syncOpening(publishedOpening(fallback), viaServer);
+      refresh("opening-versions", "opening-state", "settings");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
     }
@@ -305,8 +386,8 @@ function ConcertPage() {
               setHovered={setHovered}
               refresh={refresh}
               onItems={active ? saveItems : undefined}
-              opening={active ? readOpening(active) : (looseOpening.data ?? legacyOpening(settings.data?.opening_announcement ?? ""))}
-              onSaveOpening={versions.isSuccess ? saveOpening : undefined}
+              opening={currentOpening}
+              onSaveOpening={openingVersions.isSuccess ? saveOpening : undefined}
               versions={versions.data?.index ?? { activeId: null, versions: [] }}
               activeVersion={active}
               userId={user.id}
@@ -315,6 +396,16 @@ function ConcertPage() {
               onSelectVersion={selectVersion}
               onRenameVersion={renameVersion}
               onDiscardVersion={removeVersion}
+              {...(openingVersions.isSuccess
+                ? {
+                    openingVersions: openingVersions.data.index,
+                    activeOpeningVersion: activeOpening,
+                    onCreateOpeningVersion: createNamedOpening,
+                    onSelectOpeningVersion: selectOpening,
+                    onRenameOpeningVersion: renameOpening,
+                    onDiscardOpeningVersion: removeOpening,
+                  }
+                : {})}
               serverWrites={viaServer}
             />
           )}

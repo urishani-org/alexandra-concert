@@ -6,8 +6,9 @@ import { AiField } from "@/components/concert/AiAssist";
 import { useI18n } from "@/lib/i18n";
 import { fill } from "@/lib/messages";
 import { canDiscardVersion } from "@/lib/roles";
+import { cn } from "@/lib/utils";
 import type { Profile } from "@/lib/data";
-import type { VersionFile, VersionIndex } from "@/lib/program-versions";
+import type { VersionIndex } from "@/lib/program-versions";
 
 export function ProgramVersionBar({
   index,
@@ -20,9 +21,13 @@ export function ProgramVersionBar({
   onSelect,
   onRename,
   onDiscard,
+  heading,
+  emptyText,
+  namePlaceholder,
+  className,
 }: {
   index: VersionIndex;
-  active: VersionFile | null;
+  active: { id: string; name: string; ownerId: string; updatedBy: string } | null;
   profiles: Map<string, Profile>;
   userId: string;
   isAdmin: boolean;
@@ -31,6 +36,10 @@ export function ProgramVersionBar({
   onSelect: (id: string) => Promise<void>;
   onRename: (name: string) => Promise<void>;
   onDiscard: (id: string) => Promise<void>;
+  heading?: string;
+  emptyText?: string;
+  namePlaceholder?: string;
+  className?: string;
 }) {
   const { t } = useI18n();
   const [creating, setCreating] = useState(false);
@@ -56,10 +65,10 @@ export function ProgramVersionBar({
   }
 
   return (
-    <div className="mt-4 rounded-xl border bg-background px-3 py-3">
-      <p className="text-center text-[10px] uppercase tracking-[0.2em] text-muted-foreground">{t("versions")}</p>
+    <div className={cn("mt-4 rounded-xl border bg-background px-3 py-3", className)}>
+      <p className="text-center text-[10px] uppercase tracking-[0.2em] text-muted-foreground">{heading ?? t("versions")}</p>
       {versions.length === 0 || !active ? (
-        <p className="mt-2 text-center text-sm text-muted-foreground">{t("unsavedVersion")}</p>
+        <p className="mt-2 text-center text-sm text-muted-foreground">{emptyText ?? t("unsavedVersion")}</p>
       ) : (
         <div className="mt-2 flex items-center gap-1">
           <Button
@@ -126,7 +135,7 @@ export function ProgramVersionBar({
           <AiField
             className="min-w-0 flex-1"
             value={name}
-            placeholder={t("versionPlaceholder")}
+            placeholder={namePlaceholder ?? t("versionPlaceholder")}
             ariaLabel={t("versionName")}
             purpose="version"
             onChange={setName}

@@ -85,6 +85,9 @@ export const en = {
   dismiss: "Dismiss",
 
   versions: "Program versions",
+  openingVersions: "Opening versions",
+  unsavedOpeningVersion: "These opening words are not saved as a version yet.",
+  openingVersionPlaceholder: "A quieter welcome",
   newVersion: "New version",
   versionName: "Version name",
   versionPlaceholder: "A warmer order",
@@ -279,6 +282,9 @@ export const he: Record<MessageKey, string> = {
   dismiss: "סגירה",
 
   versions: "גרסאות התוכנית",
+  openingVersions: "גרסאות דברי הפתיחה",
+  unsavedOpeningVersion: "דברי הפתיחה האלה עדיין לא נשמרו כגרסה.",
+  openingVersionPlaceholder: "פתיחה שקטה יותר",
   newVersion: "גרסה חדשה",
   versionName: "שם הגרסה",
   versionPlaceholder: "סדר חם יותר",

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronsDownUp, ChevronsUpDown, Coffee, Pencil, Sparkles, WandSparkles, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronsDownUp, ChevronsUpDown, Coffee, Maximize2, Minimize2, Pencil, Sparkles, WandSparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ import { isPermutation } from "@/lib/roles";
 import { TextEditDialog } from "./TextEditDialog";
 import { PieceDetails } from "./PieceDetails";
 import { ProgramVersionBar } from "./ProgramVersionBar";
-import type { VersionFile, VersionIndex } from "@/lib/program-versions";
+import type { OpeningVersionFile, VersionFile, VersionIndex } from "@/lib/program-versions";
 
 type Props = {
   items: ProgramItem[];
@@ -40,6 +40,12 @@ type Props = {
   onSelectVersion?: (id: string) => Promise<void>;
   onRenameVersion?: (name: string) => Promise<void>;
   onDiscardVersion?: (id: string) => Promise<void>;
+  openingVersions?: VersionIndex;
+  activeOpeningVersion?: OpeningVersionFile | null;
+  onCreateOpeningVersion?: (name: string) => Promise<void>;
+  onSelectOpeningVersion?: (id: string) => Promise<void>;
+  onRenameOpeningVersion?: (name: string) => Promise<void>;
+  onDiscardOpeningVersion?: (id: string) => Promise<void>;
   serverWrites?: boolean;
 };
 
@@ -65,10 +71,17 @@ export function ProgramColumn({
   onSelectVersion,
   onRenameVersion,
   onDiscardVersion,
+  openingVersions,
+  activeOpeningVersion,
+  onCreateOpeningVersion,
+  onSelectOpeningVersion,
+  onRenameOpeningVersion,
+  onDiscardOpeningVersion,
   serverWrites,
 }: Props) {
   const { lang, t } = useI18n();
   const [expanded, setExpanded] = useState(false);
+  const [openingExpanded, setOpeningExpanded] = useState(false);
   const [editingOpening, setEditingOpening] = useState(false);
   const openingRecord: OpeningRecord = opening ?? {
     text: settings.opening_announcement,
@@ -217,21 +230,6 @@ export function ProgramColumn({
         <div className="mx-auto mt-3 h-px w-16 bg-gold" />
       </header>
 
-      {versions && userId && onCreateVersion && onSelectVersion && onRenameVersion && onDiscardVersion && (
-        <ProgramVersionBar
-          index={versions}
-          active={activeVersion ?? null}
-          profiles={profiles}
-          userId={userId}
-          isAdmin={!!isAdmin}
-          canManage={canManage}
-          onCreate={onCreateVersion}
-          onSelect={onSelectVersion}
-          onRename={onRenameVersion}
-          onDiscard={onDiscardVersion}
-        />
-      )}
-
       <div className="mt-4 grid grid-cols-3 gap-2 text-xs">
         <Setting label={t("startsAt")} value={settings.start_time} editable={canManage} onSave={(value) => /^\d{1,2}:\d{2}$/.test(value) && updateSettings({ start_time: value })} />
         <Setting label={t("changeover")} value={fmtDuration(settings.changeover_sec)} editable={canManage} onSave={(value) => { const seconds = parseDuration(value); if (seconds !== null) updateSettings({ changeover_sec: seconds }); }} />
@@ -250,6 +248,15 @@ export function ProgramColumn({
           </div>
           <div className="flex items-center gap-1">
             <Setting compact label="" value={fmtDuration(settings.opening_sec)} editable={canManage || canAnnounce} onSave={(value) => { const seconds = parseDuration(value); if (seconds !== null) updateSettings({ opening_sec: seconds }); }} />
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              title={openingExpanded ? t("contractFrame") : t("expand")}
+              onClick={() => setOpeningExpanded((value) => !value)}
+            >
+              {openingExpanded ? <Minimize2 /> : <Maximize2 />}
+            </Button>
             {mayEditOpening && (
               <Button variant="ghost" size="icon" className="size-7" title={t("editOpening")} onClick={() => setEditingOpening((value) => !value)}>
                 <Pencil />
@@ -264,7 +271,12 @@ export function ProgramColumn({
             {authorName && openingRecord.phase === "draft" && <span>{fill(t("openingBy"), { name: authorName })}</span>}
           </div>
         )}
-        <p className="mt-1 whitespace-pre-wrap text-sm italic text-muted-foreground">
+        <p
+          className={cn(
+            "mt-1 text-sm italic text-muted-foreground",
+            openingExpanded ? "max-h-[40vh] overflow-y-auto whitespace-pre-wrap" : "truncate",
+          )}
+        >
           {shownOpening || (mayEditOpening ? t("openingEmpty") : openingRecord.text ? t("openingHiddenBody") : t("openingEmpty"))}
         </p>
         {mayEditOpening && (
@@ -307,7 +319,40 @@ export function ProgramColumn({
             }
           />
         )}
+        {openingVersions && userId && onCreateOpeningVersion && onSelectOpeningVersion && onRenameOpeningVersion && onDiscardOpeningVersion && (
+          <ProgramVersionBar
+            className="mt-3"
+            index={openingVersions}
+            active={activeOpeningVersion ?? null}
+            profiles={profiles}
+            userId={userId}
+            isAdmin={!!isAdmin}
+            canManage={mayEditOpening}
+            heading={t("openingVersions")}
+            emptyText={t("unsavedOpeningVersion")}
+            namePlaceholder={t("openingVersionPlaceholder")}
+            onCreate={onCreateOpeningVersion}
+            onSelect={onSelectOpeningVersion}
+            onRename={onRenameOpeningVersion}
+            onDiscard={onDiscardOpeningVersion}
+          />
+        )}
       </div>
+
+      {versions && userId && onCreateVersion && onSelectVersion && onRenameVersion && onDiscardVersion && (
+        <ProgramVersionBar
+          index={versions}
+          active={activeVersion ?? null}
+          profiles={profiles}
+          userId={userId}
+          isAdmin={!!isAdmin}
+          canManage={canManage}
+          onCreate={onCreateVersion}
+          onSelect={onSelectVersion}
+          onRename={onRenameVersion}
+          onDiscard={onDiscardVersion}
+        />
+      )}
 
       <div className="mt-4 flex items-center justify-between gap-2">
         <span className="text-xs text-muted-foreground">{programPieceCount(lang, pieceCount)}</span>

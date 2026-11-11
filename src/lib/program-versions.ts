@@ -5,6 +5,8 @@ import { publishedOpening, type OpeningRecord } from "@/lib/opening";
 const FILE_PREFIX = "program-versions/files";
 const INDEX_PREFIX = "program-versions/indexes";
 const OPENING_PREFIX = "program-versions/opening";
+const OPENING_FILE_PREFIX = "program-versions/opening-files";
+const OPENING_INDEX_PREFIX = "program-versions/opening-indexes";
 
 export type VersionItem = {
   id: string;
@@ -31,6 +33,15 @@ export type VersionMeta = Pick<VersionFile, "id" | "name" | "ownerId" | "updated
 export type VersionIndex = {
   activeId: string | null;
   versions: VersionMeta[];
+};
+
+export type OpeningVersionFile = {
+  id: string;
+  name: string;
+  ownerId: string;
+  updatedBy: string;
+  updatedAt: string;
+  opening: OpeningRecord;
 };
 
 const EMPTY_INDEX: VersionIndex = { activeId: null, versions: [] };
@@ -92,21 +103,48 @@ export function toProgramItems(items: VersionItem[]): ProgramItem[] {
   }));
 }
 
-export async function readIndex(): Promise<VersionIndex> {
-  const names = await listJson(INDEX_PREFIX);
+async function readIndexAt(prefix: string): Promise<VersionIndex> {
+  const names = await listJson(prefix);
   const newest = names.at(-1);
   if (!newest) return EMPTY_INDEX;
-  return (await readJson<VersionIndex>(`${INDEX_PREFIX}/${newest}`)) ?? EMPTY_INDEX;
+  return (await readJson<VersionIndex>(`${prefix}/${newest}`)) ?? EMPTY_INDEX;
+}
+
+async function writeIndexAt(prefix: string, index: VersionIndex): Promise<void> {
+  const name = `${stamp()}.json`;
+  await insertJson(`${prefix}/${name}`, index);
+  const names = await listJson(prefix);
+  const older = names.filter((item) => item < name);
+  if (older.length) {
+    await supabase.storage.from("audio").remove(older.map((item) => `${prefix}/${item}`));
+  }
+}
+
+export async function readIndex(): Promise<VersionIndex> {
+  return readIndexAt(INDEX_PREFIX);
 }
 
 async function writeIndex(index: VersionIndex): Promise<void> {
-  const name = `${stamp()}.json`;
-  await insertJson(`${INDEX_PREFIX}/${name}`, index);
-  const names = await listJson(INDEX_PREFIX);
-  const older = names.filter((item) => item < name);
-  if (older.length) {
-    await supabase.storage.from("audio").remove(older.map((item) => `${INDEX_PREFIX}/${item}`));
-  }
+  await writeIndexAt(INDEX_PREFIX, index);
+}
+
+async function activateAt(prefix: string, id: string): Promise<void> {
+  const index = await readIndexAt(prefix);
+  if (!index.versions.some((version) => version.id === id)) throw new Error("That version is no longer here.");
+  await writeIndexAt(prefix, { ...index, activeId: id });
+}
+
+async function discardAt(prefix: string, id: string, userId: string, isAdmin: boolean): Promise<VersionIndex> {
+  const index = await readIndexAt(prefix);
+  const version = index.versions.find((item) => item.id === id);
+  if (!version) return index;
+  if (!isAdmin && version.ownerId !== userId) throw new Error("Only the owner or the admin can discard this version.");
+  const versions = index.versions.filter((item) => item.id !== id);
+  const activeId = index.activeId === id ? (versions[0]?.id ?? null) : index.activeId;
+  const next = { activeId, versions };
+  await writeIndexAt(prefix, next);
+  await supabase.storage.from("audio").remove([version.path]);
+  return next;
 }
 
 export async function readVersion(id: string): Promise<VersionFile | null> {
@@ -123,7 +161,7 @@ export async function loadVersions(): Promise<{ index: VersionIndex; active: Ver
   return { index, active };
 }
 
-function metaOf(file: VersionFile, path: string): VersionMeta {
+function metaOf(file: Pick<VersionFile, "id" | "name" | "ownerId" | "updatedBy" | "updatedAt">, path: string): VersionMeta {
   return {
     id: file.id,
     name: file.name,
@@ -189,22 +227,83 @@ export async function updateVersion(
 }
 
 export async function activateVersion(id: string): Promise<void> {
-  const index = await readIndex();
-  if (!index.versions.some((version) => version.id === id)) throw new Error("That version is no longer here.");
-  await writeIndex({ ...index, activeId: id });
+  await activateAt(INDEX_PREFIX, id);
 }
 
 export async function discardVersion(id: string, userId: string, isAdmin: boolean): Promise<VersionIndex> {
-  const index = await readIndex();
-  const version = index.versions.find((item) => item.id === id);
-  if (!version) return index;
-  if (!isAdmin && version.ownerId !== userId) throw new Error("Only the owner or the admin can discard this version.");
-  const versions = index.versions.filter((item) => item.id !== id);
-  const activeId = index.activeId === id ? (versions[0]?.id ?? null) : index.activeId;
-  const next = { activeId, versions };
-  await writeIndex(next);
-  await supabase.storage.from("audio").remove([version.path]);
+  return discardAt(INDEX_PREFIX, id, userId, isAdmin);
+}
+
+export async function loadOpeningVersions(): Promise<{ index: VersionIndex; active: OpeningVersionFile | null }> {
+  const index = await readIndexAt(OPENING_INDEX_PREFIX);
+  const meta = index.versions.find((version) => version.id === index.activeId);
+  const active = meta ? await readJson<OpeningVersionFile>(meta.path) : null;
+  return { index, active };
+}
+
+export async function readOpeningVersion(id: string): Promise<OpeningVersionFile | null> {
+  const index = await readIndexAt(OPENING_INDEX_PREFIX);
+  const meta = index.versions.find((version) => version.id === id);
+  if (!meta) return null;
+  return readJson<OpeningVersionFile>(meta.path);
+}
+
+export async function createOpeningVersion(input: {
+  name: string;
+  ownerId: string;
+  opening: OpeningRecord;
+}): Promise<OpeningVersionFile> {
+  const index = await readIndexAt(OPENING_INDEX_PREFIX);
+  const now = new Date().toISOString();
+  const file: OpeningVersionFile = {
+    id: crypto.randomUUID(),
+    name: input.name.trim(),
+    ownerId: input.ownerId,
+    updatedBy: input.ownerId,
+    updatedAt: now,
+    opening: input.opening,
+  };
+  const path = `${OPENING_FILE_PREFIX}/${file.id}-${crypto.randomUUID()}.json`;
+  await insertJson(path, file);
+  await writeIndexAt(OPENING_INDEX_PREFIX, {
+    activeId: file.id,
+    versions: [...index.versions, metaOf(file, path)],
+  });
+  return file;
+}
+
+export async function updateOpeningVersion(
+  id: string,
+  patch: Partial<Pick<OpeningVersionFile, "name" | "opening">> & { updatedBy: string },
+): Promise<OpeningVersionFile> {
+  const index = await readIndexAt(OPENING_INDEX_PREFIX);
+  const currentMeta = index.versions.find((version) => version.id === id);
+  if (!currentMeta) throw new Error("That version is no longer here.");
+  const current = await readJson<OpeningVersionFile>(currentMeta.path);
+  if (!current) throw new Error("That version is no longer here.");
+  const next: OpeningVersionFile = {
+    ...current,
+    ...patch,
+    id: current.id,
+    ownerId: current.ownerId,
+    updatedAt: new Date().toISOString(),
+  };
+  const path = `${OPENING_FILE_PREFIX}/${id}-${crypto.randomUUID()}.json`;
+  await insertJson(path, next);
+  await writeIndexAt(OPENING_INDEX_PREFIX, {
+    activeId: index.activeId,
+    versions: index.versions.map((version) => (version.id === id ? metaOf(next, path) : version)),
+  });
+  await supabase.storage.from("audio").remove([currentMeta.path]);
   return next;
+}
+
+export async function activateOpeningVersion(id: string): Promise<void> {
+  await activateAt(OPENING_INDEX_PREFIX, id);
+}
+
+export async function discardOpeningVersion(id: string, userId: string, isAdmin: boolean): Promise<VersionIndex> {
+  return discardAt(OPENING_INDEX_PREFIX, id, userId, isAdmin);
 }
 
 export async function loadLooseOpening(): Promise<OpeningRecord | null> {

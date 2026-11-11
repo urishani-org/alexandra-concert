@@ -171,6 +171,24 @@ export function AiField({
   const reviewing = edits !== null && edits.length > 0;
   const fieldClass = "border-0 bg-transparent shadow-none focus-visible:ring-0";
 
+  const levelChoices = (
+    <div className="flex flex-wrap gap-1">
+      {LEVELS.map((item) => (
+        <button
+          key={item}
+          type="button"
+          className={cn(
+            "w-fit rounded-md border px-2 py-0.5 text-xs leading-tight",
+            level === item ? "border-primary bg-primary text-primary-foreground" : "bg-background",
+          )}
+          onClick={() => setLevel(item)}
+        >
+          {t(item)}
+        </button>
+      ))}
+    </div>
+  );
+
   const markedText = reviewing ? (
     <div className="whitespace-pre-wrap px-3 py-2 text-sm leading-relaxed">
       {textSegments(value, edits).map((part, index) =>
@@ -196,24 +214,12 @@ export function AiField({
     return (
       <div className={cn("flex h-full min-h-0 flex-col rounded-md border border-input bg-background", className)}>
         <div className="shrink-0 space-y-2 border-b px-3 py-2">
-          <div className="flex items-center gap-2 text-sm font-medium">
-            <WandSparkles className="size-4" />
-            AI
-          </div>
-          <div className="grid grid-cols-3 gap-1">
-            {LEVELS.map((item) => (
-              <button
-                key={item}
-                type="button"
-                className={cn(
-                  "rounded-md border px-2 py-1.5 text-xs",
-                  level === item ? "border-primary bg-primary text-primary-foreground" : "bg-background",
-                )}
-                onClick={() => setLevel(item)}
-              >
-                {t(item)}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="flex items-center gap-1 text-sm font-medium">
+              <WandSparkles className="size-4" />
+              AI
+            </span>
+            {levelChoices}
           </div>
           <p className="text-xs text-muted-foreground">{hints[level]}</p>
           <div className="flex flex-wrap gap-2">
@@ -292,21 +298,7 @@ export function AiField({
             ) : (
               <>
                 <p className="text-sm font-medium">{t("assistChoose")}</p>
-                <div className="grid grid-cols-3 gap-1">
-                  {LEVELS.map((item) => (
-                    <button
-                      key={item}
-                      type="button"
-                      className={cn(
-                        "rounded-md border px-2 py-1.5 text-xs",
-                        level === item ? "border-primary bg-primary text-primary-foreground" : "bg-background",
-                      )}
-                      onClick={() => setLevel(item)}
-                    >
-                      {t(item)}
-                    </button>
-                  ))}
-                </div>
+                {levelChoices}
                 <p className="text-xs text-muted-foreground">{hints[level]}</p>
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" size="sm" onClick={run} disabled={busy !== null}>
