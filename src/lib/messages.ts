@@ -204,7 +204,7 @@ export const he: Record<MessageKey, string> = {
   english: "English",
   hebrew: "עברית",
 
-  landingEyebrow: "הקונצרט השנתי",
+  landingEyebrow: "קונצרט מיוחד",
   landingTitle: "לזכרה של אלכסנדרה",
   landingIntro: "הכנת רשימת יצירות של המבצעים ועיצוב משותף של תוכנית הערב.",
   enter: "אל התוכנית",
