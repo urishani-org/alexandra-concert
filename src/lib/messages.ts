@@ -3,7 +3,7 @@ export const en = {
   english: "English",
   hebrew: "עברית",
 
-  landingEyebrow: "Annual Concert",
+  landingEyebrow: "SPECIAL CONCERT",
   landingTitle: "In Memory of Alexandra",
   landingIntro: "Performers gather their pieces, and together we shape the evening’s program.",
   enter: "Enter the program",
