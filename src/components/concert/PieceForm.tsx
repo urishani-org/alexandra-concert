@@ -212,22 +212,10 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
         </DialogHeader>
         <div className="grid gap-4">
           <Field label={t("pieceName")}>
-            <AiField
-              value={title}
-              onChange={(next) => { setTitle(next); setReview(null); }}
-              purpose="piece"
-              lookup="piece"
-              lookupHint={composer}
-            />
+            <Input value={title} aria-label={t("pieceName")} onChange={(event) => { setTitle(event.target.value); setReview(null); }} />
           </Field>
           <Field label={t("composer")}>
-            <AiField
-              value={composer}
-              onChange={(next) => { setComposer(next); setReview(null); }}
-              purpose="composer"
-              lookup="composer"
-              lookupHint={title}
-            />
+            <Input value={composer} aria-label={t("composer")} onChange={(event) => { setComposer(event.target.value); setReview(null); }} />
           </Field>
           <div className="grid grid-cols-3 gap-3">
             <Field label={t("playing")}>

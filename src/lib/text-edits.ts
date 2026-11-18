@@ -83,6 +83,66 @@ function tokenize(text: string, byLine: boolean): Token[] {
   return tokens;
 }
 
+function isWordChar(char: string): boolean {
+  return /[\p{L}\p{N}]/u.test(char);
+}
+
+function isWordEdge(text: string, start: number, end: number): boolean {
+  const before = start === 0 || !isWordChar(text[start - 1] ?? "");
+  const after = end >= text.length || !isWordChar(text[end] ?? "");
+  return before && after;
+}
+
+function findWord(text: string, word: string, from: number): { start: number; end: number } | null {
+  let at = from;
+  while (at < text.length) {
+    const start = text.indexOf(word, at);
+    if (start < 0) return null;
+    const end = start + word.length;
+    if (isWordEdge(text, start, end)) return { start, end };
+    at = start + 1;
+  }
+  return null;
+}
+
+/** Places exact excerpts from the source. Spelling keeps a single word; other levels keep a short excerpt. */
+export function excerptEdits(
+  source: string,
+  pairs: { from: string; to: string }[],
+  mode: "word" | "passage",
+): TextEdit[] {
+  const edits: TextEdit[] = [];
+  let cursor = 0;
+  for (const pair of pairs) {
+    const from = pair.from.trim();
+    const to = pair.to.trim();
+    if (!from || from === to || from === source.trim()) continue;
+    if (mode === "word") {
+      if (/\s/u.test(from) || /\s/u.test(to)) continue;
+      const found = findWord(source, from, cursor);
+      if (!found) continue;
+      edits.push({ id: `${found.start}-${edits.length}`, start: found.start, end: found.end, replacement: to });
+      cursor = found.end;
+      continue;
+    }
+    if (from.split(/\s+/u).length > 24) continue;
+    const start = source.indexOf(from, cursor);
+    if (start < 0) continue;
+    const end = start + from.length;
+    edits.push({ id: `${start}-${edits.length}`, start, end, replacement: to });
+    cursor = end;
+  }
+  return edits;
+}
+
+/** Keeps a full-text comparison down to single-word spelling changes. */
+export function spellingEdits(source: string, revised: string): TextEdit[] {
+  return diffVersions(source, revised).filter((edit) => {
+    const original = source.slice(edit.start, edit.end);
+    return !/\s/u.test(original) && !/\s/u.test(edit.replacement) && isWordEdge(source, edit.start, edit.end);
+  });
+}
+
 /** Difference between the written text and a revised version, as editable spans on the original. */
 export function diffVersions(source: string, revised: string): TextEdit[] {
   if (source === revised) return [];

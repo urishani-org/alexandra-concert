@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyRemainingEdits, applyTextEdit, diffVersions, dropTextEdit, parseMarkedText } from "@/lib/text-edits";
+import { applyRemainingEdits, applyTextEdit, diffVersions, dropTextEdit, excerptEdits, parseMarkedText, spellingEdits } from "@/lib/text-edits";
 
 describe("parseMarkedText", () => {
   it("keeps the original text and records only the marked spans", () => {
@@ -63,6 +63,24 @@ describe("diffVersions", () => {
 
   it("returns no changes when the revised version is the same text", () => {
     expect(diffVersions("שלום עולם", "שלום עולם")).toEqual([]);
+  });
+
+  it("keeps a Hebrew spelling fix on one word and drops a rewritten paragraph", () => {
+    const source = "היילד הלך לבית הספר ופגש את החברים שלו שם";
+    const edits = excerptEdits(source, [
+      { from: "היילד", to: "הילד" },
+      { from: "הלך לבית הספר ופגש את החברים שלו שם", to: "הלך בשמחה לבית הספר" },
+    ], "word");
+    expect(edits).toEqual([{ id: "0-0", start: 0, end: 5, replacement: "הילד" }]);
+    expect(applyRemainingEdits(source, edits)).toBe("הילד הלך לבית הספר ופגש את החברים שלו שם");
+  });
+
+  it("drops a whole-paragraph spelling rewrite", () => {
+    const source = "היילד הלך לבית הספר";
+    const revised = "הילד הלך בשמחה אל בית הספר ושמח";
+    const edits = spellingEdits(source, revised);
+    expect(edits.every((edit) => !/\s/u.test(source.slice(edit.start, edit.end)))).toBe(true);
+    expect(edits.every((edit) => !/\s/u.test(edit.replacement))).toBe(true);
   });
 
   it("shows an added Hebrew phrase as its own change", () => {

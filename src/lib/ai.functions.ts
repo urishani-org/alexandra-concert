@@ -126,24 +126,36 @@ export const assistText = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => parse(AssistInput, input))
   .handler(async ({ data }): Promise<AssistResult> => {
+    const spelling = data.level === "spelling";
     const result = await complete(
       [
-        "You write a revised version of text for a concert program.",
+        spelling
+          ? "You list spelling mistakes in text for a concert program."
+          : "You list short exact corrections in text for a concert program.",
         LEVEL[data.level],
         PURPOSE[data.purpose],
-        "Return only the revised text. No title, no surrounding quotes, and no explanation.",
-        "Keep the language of the user's text, including Hebrew.",
-        "Keep every line break you are not correcting.",
-        "If nothing should change, return the user's text unchanged.",
+        spelling
+          ? "Return JSON only: {\"changes\":[{\"from\":\"misspelled\",\"to\":\"corrected\"}]}. Each from and each to is one word, with no spaces. Copy from exactly from the user's text. Do not rewrite a sentence or a paragraph."
+          : "Return JSON only: {\"changes\":[{\"from\":\"exact excerpt\",\"to\":\"replacement\"}]}. Each from is a short exact copy from the user's text, not the whole text.",
+        "If nothing should change, return {\"changes\":[]}. No explanation.",
       ].join(" "),
       data.text,
       data.level === "style" ? 0.3 : 0.1,
     );
     if ("error" in result) return { ok: false, error: errorText(result.error, data.language) };
-    const revised = result.text.trim().replace(/^```[a-z]*\n?/i, "").replace(/\n?```$/, "").trim();
-    const { diffVersions } = await import("@/lib/text-edits");
-    const edits = diffVersions(data.text, revised);
-    return { ok: true, edits: edits.map(({ start, end, replacement }) => ({ start, end, replacement })) };
+    const { excerptEdits, spellingEdits } = await import("@/lib/text-edits");
+    try {
+      const parsed = z.object({
+        changes: z.array(z.object({ from: z.string(), to: z.string() })).max(40),
+      }).parse(readJson(result.text));
+      const edits = excerptEdits(data.text, parsed.changes, spelling ? "word" : "passage");
+      return { ok: true, edits: edits.map(({ start, end, replacement }) => ({ start, end, replacement })) };
+    } catch {
+      if (!spelling) return { ok: false, error: errorText("empty", data.language) };
+      const revised = result.text.trim().replace(/^```[a-z]*\n?/i, "").replace(/\n?```$/, "").trim();
+      const edits = spellingEdits(data.text, revised);
+      return { ok: true, edits: edits.map(({ start, end, replacement }) => ({ start, end, replacement })) };
+    }
   });
 
 export const draftSpokenText = createServerFn({ method: "POST" })

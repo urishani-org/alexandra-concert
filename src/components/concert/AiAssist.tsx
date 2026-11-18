@@ -177,6 +177,7 @@ export function AiField({
         <button
           key={item}
           type="button"
+          title={hints[item]}
           className={cn(
             "w-fit rounded-md border px-2 py-0.5 text-xs leading-tight",
             level === item ? "border-primary bg-primary text-primary-foreground" : "bg-background",
@@ -214,30 +215,24 @@ export function AiField({
   if (docked && !nameOnly) {
     return (
       <div className={cn("flex h-full min-h-0 flex-col rounded-md border border-input bg-background", className)}>
-        <div className="shrink-0 space-y-2 border-b px-3 py-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="flex items-center gap-1 text-sm font-medium">
-              <WandSparkles className="size-4" />
-              AI
-            </span>
-            {levelChoices}
-          </div>
-          <p className="text-xs text-muted-foreground">{hints[level]}</p>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" onClick={run} disabled={busy !== null}>
-              {busy === "run" ? t("working") : t("execute")}
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1.5">
+          <span className="flex items-center gap-1 text-sm font-medium">
+            <WandSparkles className="size-4" />
+            AI
+          </span>
+          {levelChoices}
+          <Button type="button" size="sm" className="h-7" onClick={run} disabled={busy !== null}>
+            {busy === "run" ? t("working") : t("execute")}
+          </Button>
+          {allowOriginal && (
+            <Button type="button" size="sm" variant="outline" className="h-7" onClick={prepare} disabled={busy !== null}>
+              {busy === "draft" ? t("working") : purpose === "announcement" ? t("suggestSpeech") : t("prepareOriginal")}
             </Button>
-            {allowOriginal && (
-              <Button type="button" size="sm" variant="outline" onClick={prepare} disabled={busy !== null}>
-                {busy === "draft" ? t("working") : purpose === "announcement" ? t("suggestSpeech") : t("prepareOriginal")}
-              </Button>
-            )}
-            <Button type="button" size="sm" variant="ghost" onClick={acceptPending}>
-              {t("closeSuggestions")}
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">{t("aiCloseKeeps")}</p>
-          {note && <p className="text-xs text-muted-foreground">{note}</p>}
+          )}
+          <Button type="button" size="sm" variant="ghost" className="h-7" title={t("aiCloseKeeps")} onClick={acceptPending}>
+            {t("closeSuggestions")}
+          </Button>
+          {note && <span className="text-xs text-muted-foreground">{note}</span>}
         </div>
         <div className="min-h-0 flex-1 overflow-hidden">
           {draft ? (
