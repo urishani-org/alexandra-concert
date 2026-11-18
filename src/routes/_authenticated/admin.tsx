@@ -14,6 +14,7 @@ import { useI18n } from "@/lib/i18n";
 import { inviteLetter, landingPageUrl } from "@/lib/invite-letter";
 import { fill, type Lang, type MessageKey } from "@/lib/messages";
 import { ASSIGNABLE_ROLES, type AssignableRole } from "@/lib/roles";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/admin")({
   beforeLoad: async () => {
@@ -68,7 +69,7 @@ function InvitationPreview({
   const before = splitAt >= 0 ? letter.text.slice(0, splitAt) : letter.text;
   const after = splitAt >= 0 ? letter.text.slice(splitAt + landingUrl.length) : "";
   return (
-    <div className="rounded-xl border bg-background p-4">
+    <div className="rounded-xl border bg-background p-4" dir={language === "he" ? "rtl" : "ltr"}>
       <p className="text-sm text-muted-foreground">{previewLabel}</p>
       <p className="mt-3 text-sm font-medium">{letter.subject}</p>
       <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
@@ -94,7 +95,7 @@ function InvitationPreview({
 
 function AdminPage() {
   const { user } = Route.useRouteContext();
-  const { lang, t } = useI18n();
+  const { t } = useI18n();
   const refresh = useInvalidate();
   const roles = useRoles();
   const profiles = useProfiles();
@@ -105,6 +106,7 @@ function AdminPage() {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [picked, setPicked] = useState<AssignableRole[]>(["performer"]);
+  const [letterLang, setLetterLang] = useState<Lang>("he");
   const [sending, setSending] = useState(false);
   const [reviewing, setReviewing] = useState(false);
 
@@ -137,7 +139,7 @@ function AdminPage() {
     setSending(true);
     try {
       const result = await sendInvite({
-        data: { email: address, name: person, roles: picked, origin: window.location.origin, language: lang },
+        data: { email: address, name: person, roles: picked, origin: window.location.origin, language: letterLang },
       });
       const key = result.status === "invited" ? "invited" : result.status === "updated" ? "inviteUpdated" : "inviteNoEmail";
       toast.success(`${fill(t(key), { email: address })} ${t(result.copied ? "inviteCopied" : "inviteNotCopied")}`);
@@ -209,6 +211,27 @@ function AdminPage() {
               </label>
             ))}
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-muted-foreground">{t("inviteLetterLang")}</span>
+            <div className="inline-flex rounded-md border bg-background p-0.5" role="group" aria-label={t("inviteLetterLang")}>
+              <button
+                type="button"
+                className={cn("rounded px-2 py-1 text-xs", letterLang === "he" ? "bg-primary text-primary-foreground" : "text-muted-foreground")}
+                onClick={() => setLetterLang("he")}
+                aria-pressed={letterLang === "he"}
+              >
+                {t("hebrew")}
+              </button>
+              <button
+                type="button"
+                className={cn("rounded px-2 py-1 text-xs", letterLang === "en" ? "bg-primary text-primary-foreground" : "text-muted-foreground")}
+                onClick={() => setLetterLang("en")}
+                aria-pressed={letterLang === "en"}
+              >
+                {t("english")}
+              </button>
+            </div>
+          </div>
           {!reviewing ? (
             <div>
               <Button onClick={openReview} disabled={sending}>{t("invite")}</Button>
@@ -218,7 +241,7 @@ function AdminPage() {
               name={name.trim()}
               email={email.trim().toLowerCase()}
               roles={picked}
-              language={lang}
+              language={letterLang}
               sending={sending}
               onCancel={() => setReviewing(false)}
               onSend={invite}
