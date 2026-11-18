@@ -6,10 +6,10 @@ import { useI18n } from "@/lib/i18n";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Annual Concert in Memory of Alexandra" },
-      { name: "description", content: "The planning space for the annual concert in memory of Alexandra." },
-      { property: "og:title", content: "Annual Concert in Memory of Alexandra" },
-      { property: "og:description", content: "The planning space for the annual concert in memory of Alexandra." },
+      { title: "Alexandra Memorial Concert" },
+      { name: "description", content: "The planning space for the Alexandra Memorial Concert." },
+      { property: "og:title", content: "Alexandra Memorial Concert" },
+      { property: "og:description", content: "The planning space for the Alexandra Memorial Concert." },
     ],
   }),
   component: Index,

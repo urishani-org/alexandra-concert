@@ -4,12 +4,12 @@ export const en = {
   hebrew: "עברית",
 
   landingEyebrow: "SPECIAL CONCERT",
-  landingTitle: "In Memory of Alexandra",
+  landingTitle: "Alexandra Memorial Concert",
   landingIntro: "Performers gather their pieces, and together we shape the evening’s program.",
   enter: "Enter the program",
 
   authEyebrow: "Annual Concert",
-  authTitle: "In Memory of Alexandra",
+  authTitle: "Alexandra Memorial Concert",
   continueGoogle: "Continue with Google",
   continueMicrosoft: "Continue with Microsoft",
   continueApple: "Continue with Apple",
@@ -26,7 +26,7 @@ export const en = {
   waitingBody: "You are signed in as {email}. The organizer will add you to the program soon.",
   signOut: "Sign out",
   planning: "Planning board",
-  concertTitle: "Concert in Memory of Alexandra",
+  concertTitle: "Alexandra Memorial Concert",
   startMyList: "Start my list",
   people: "People",
 
@@ -42,7 +42,7 @@ export const en = {
   removePieceConfirm: "Remove “{title}”?",
 
   theProgram: "The Program",
-  programTitle: "Annual Concert in Memory of Alexandra",
+  programTitle: "Alexandra Memorial Concert",
   startsAt: "Starts at",
   changeover: "Changeover",
   total: "Total",
@@ -214,12 +214,12 @@ export const he: Record<MessageKey, string> = {
   hebrew: "עברית",
 
   landingEyebrow: "קונצרט מיוחד",
-  landingTitle: "לזכרה של אלכסנדרה",
+  landingTitle: "קונצרט לזכרה של אלכסנדרה",
   landingIntro: "הכנת רשימת יצירות של המבצעים ועיצוב משותף של תוכנית הערב.",
   enter: "אל התוכנית",
 
   authEyebrow: "הקונצרט השנתי",
-  authTitle: "לזכרה של אלכסנדרה",
+  authTitle: "קונצרט לזכרה של אלכסנדרה",
   continueGoogle: "המשך עם Google",
   continueMicrosoft: "המשך עם Microsoft",
   continueApple: "המשך עם Apple",
@@ -252,7 +252,7 @@ export const he: Record<MessageKey, string> = {
   removePieceConfirm: "להסיר את «{title}»?",
 
   theProgram: "התוכנית",
-  programTitle: "הקונצרט השנתי לזכרה של אלכסנדרה",
+  programTitle: "קונצרט לזכרה של אלכסנדרה",
   startsAt: "מתחיל ב־",
   changeover: "מעבר",
   total: "סה״כ",

@@ -41,9 +41,9 @@ import { Arrows } from "@/components/concert/Arrows";
 export const Route = createFileRoute("/_authenticated/concert")({
   head: () => ({
     meta: [
-      { title: "Program board — Concert in Memory of Alexandra" },
+      { title: "Program board — Alexandra Memorial Concert" },
       { name: "description", content: "Performers' pieces and the concert program with its timeline." },
-      { property: "og:title", content: "Program board — Concert in Memory of Alexandra" },
+      { property: "og:title", content: "Program board — Alexandra Memorial Concert" },
       { property: "og:description", content: "Performers' pieces and the concert program with its timeline." },
     ],
   }),

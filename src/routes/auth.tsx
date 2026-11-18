@@ -11,10 +11,10 @@ import { useI18n } from "@/lib/i18n";
 export const Route = createFileRoute("/auth")({
   head: () => ({
     meta: [
-      { title: "Sign in — Annual Concert in Memory of Alexandra" },
-      { name: "description", content: "Sign in to plan the annual memorial concert program." },
-      { property: "og:title", content: "Sign in — Annual Concert in Memory of Alexandra" },
-      { property: "og:description", content: "Sign in to plan the annual memorial concert program." },
+      { title: "Sign in — Alexandra Memorial Concert" },
+      { name: "description", content: "Sign in to plan the Alexandra Memorial Concert program." },
+      { property: "og:title", content: "Sign in — Alexandra Memorial Concert" },
+      { property: "og:description", content: "Sign in to plan the Alexandra Memorial Concert program." },
     ],
   }),
   component: AuthPage,

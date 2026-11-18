@@ -24,9 +24,9 @@ export const Route = createFileRoute("/_authenticated/admin")({
   },
   head: () => ({
     meta: [
-      { title: "People — Concert in Memory of Alexandra" },
+      { title: "People — Alexandra Memorial Concert" },
       { name: "description", content: "Invite the people who plan the concert." },
-      { property: "og:title", content: "People — Concert in Memory of Alexandra" },
+      { property: "og:title", content: "People — Alexandra Memorial Concert" },
       { property: "og:description", content: "Invite the people who plan the concert." },
     ],
   }),
