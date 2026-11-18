@@ -164,7 +164,7 @@ export function buildDemo(lang: Lang): DemoBoard {
 
 export function describeDemo(lang: Lang): string {
   if (lang === "he") {
-    return "זו דוגמה לקונצרט לזכר אלכסנדרה. בצדדים רשימות של כמה אנשים. בכל רשימה כמה יצירות: חלקן קלאסיות, חלקן עצמאיות, וחלקן נלמדו אצל אלכסנדרה. היצירות משולבות בתוך תכנית. מי שבוחן את הדוגמה יכול לשנות את מבנה התכנית: להעביר יצירה עם החץ, להזיז למעלה ולמטה, ולהוסיף הפסקה. אי אפשר לשמור את התכנית, כי זו רק דוגמה.";
+    return "זו דוגמה לקונצרט לזכר אלכסנדרה. בצדדים רשימות של כמה אנשים פיקטיביים. בכל רשימה כמה יצירות: חלקן קלאסיות, חלקן עצמאיות, וחלקן נלמדו אצל אלכסנדרה. היצירות משולבות בתוך תכנית. מי שבוחן את הדוגמה יכול לשנות את מבנה התכנית: להעביר יצירה עם החץ, להזיז למעלה ולמטה, ולהוסיף הפסקה. אי אפשר לשמור את התכנית, כי זו רק דוגמה.";
   }
   return "This is a demo of the concert in memory of Alexandra. On the sides are lists for several people. Each list has several pieces: some classical, some original, and some learned with Alexandra. The pieces are arranged together in a program. Someone examining the demo can play with the shape of the program: send a piece in with the arrow, move pieces up and down, and add a break. The program cannot be saved, because this is only a demo.";
 }
