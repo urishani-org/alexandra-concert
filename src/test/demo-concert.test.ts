@@ -5,7 +5,7 @@ import { en, he } from "@/lib/messages";
 describe("demo explanation", () => {
   it("describes lists and a program without naming pieces", () => {
     const text = describeDemo("en");
-    expect(text).toContain("lists for several people");
+    expect(text).toContain("lists for several (fictitious) people");
     expect(text).toContain("some classical, some original, and some learned with Alexandra");
     expect(text).toContain("arranged together in a program");
     expect(text).toContain("play with the shape of the program");
