@@ -198,7 +198,7 @@ export const en = {
   demoBack: "Back to the saved program",
   explain: "Explain",
   explainStop: "Stop",
-  explainBody: "This is the planning board for the concert in memory of Alexandra. On the sides are lists that belong to (fictional) members of the group. Each list has several pieces: some classical, some original, and some learned with Alexandra. The pieces are arranged together in a program. You can play with the shape of the program: send a piece in with the arrow, move pieces up and down, and add a break. The assistant helps correct the identification of the pieces, and also the accuracy of the texts. That help needs a connection to the assistant, and it depends on credits being available for this work.",
+  explainBody: "This is the planning board for the concert in memory of Alexandra. On the sides are lists that belong to members of the group. Each list has several pieces: some classical, some original, and some learned with Alexandra. The pieces are arranged together in a program. You can play with the shape of the program: send a piece in with the arrow, move pieces up and down, and add a break. The assistant helps correct the identification of the pieces, and also the accuracy of the texts. That help needs a connection to the assistant, and it depends on credits being available for this work.",
   rolePerformer: "Performer",
   roleManager: "Manager",
   roleAnnouncer: "Announcer",
