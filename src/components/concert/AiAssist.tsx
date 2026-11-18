@@ -104,7 +104,6 @@ export function AiField({
     else if (edits?.length) onChange(applyRemainingEdits(value, edits));
     clearMarks();
     setDraft(null);
-    setOpen(false);
   }
 
   function explainCredits() {
@@ -144,7 +143,6 @@ export function AiField({
         return;
       }
       setEdits(result.edits.map((edit, index) => ({ ...edit, id: `${edit.start}-${index}` })));
-      setOpen(false);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("aiUnavailable"));
     } finally {
@@ -234,12 +232,14 @@ export function AiField({
       variant="ghost"
       size="sm"
       className={cn("h-7 px-2", ready === false && "opacity-50")}
+      aria-label={t("digitalAssistant")}
+      aria-expanded={open}
       aria-disabled={ready === false}
       title={ready === false ? t("aiCredits") : t("digitalAssistant")}
       onClick={toggleAssistant}
     >
       <WandSparkles />
-      {t("digitalAssistant")}
+      {open && t("digitalAssistant")}
     </Button>
   );
 
@@ -271,23 +271,37 @@ export function AiField({
           {busy === "draft" ? t("working") : purpose === "announcement" ? t("suggestSpeech") : t("prepareOriginal")}
         </Button>
       )}
-      <Button type="button" size="sm" variant="ghost" className="h-7" title={t("aiCloseKeeps")} onClick={acceptPending}>
+      <Button type="button" size="sm" variant="ghost" className="h-7" title={t("closeSuggestions")} onClick={() => setOpen(false)}>
         {t("closeSuggestions")}
       </Button>
     </div>
   );
 
+  function editReplacement(id: string, replacement: string) {
+    setEdits((current) => current?.map((item) => (item.id === id ? { ...item, replacement } : item)) ?? null);
+  }
+
   const markedText = reviewing ? (
-    <div className="whitespace-pre-wrap px-3 py-2 text-sm leading-relaxed">
-      <p className="mb-2 text-xs text-muted-foreground">{t("reviewingDiff")}</p>
+    <div className="whitespace-pre-wrap px-3 py-2 text-sm leading-loose">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <p className="text-xs text-muted-foreground">{t("reviewingDiff")}</p>
+        <Button type="button" size="sm" className="h-7" onClick={acceptPending}>{t("acceptAll")}</Button>
+        <Button type="button" size="sm" variant="ghost" className="h-7" onClick={clearMarks}>{t("doneReview")}</Button>
+      </div>
       {textSegments(value, edits).map((part, index) =>
         part.edit ? (
-          <span key={part.edit.id} className="mx-0.5 inline rounded bg-gold/25 px-1">
-            <span className="text-muted-foreground line-through">{part.text}</span>{" "}
-            <span>{part.edit.replacement}</span>{" "}
+          <span key={part.edit.id} className="mx-0.5 inline-flex flex-wrap items-center gap-1 rounded bg-gold/25 px-1 align-baseline">
+            <span className="text-destructive line-through decoration-2">{part.text}</span>
+            <input
+              value={part.edit.replacement}
+              aria-label={t("applyChange")}
+              size={Math.max(3, part.edit.replacement.length + 1)}
+              className="rounded border border-input bg-background px-1 text-sm"
+              onChange={(event) => editReplacement(part.edit!.id, event.target.value)}
+            />
             <button type="button" className="text-xs font-medium text-primary" onClick={() => accept(part.edit!.id)}>
               {t("applyChange")}
-            </button>{" "}
+            </button>
             <button type="button" className="text-xs text-muted-foreground" onClick={() => setEdits(dropTextEdit(edits, part.edit!.id))}>
               {t("ignoreChange")}
             </button>
@@ -350,25 +364,7 @@ export function AiField({
       </div>
       {note && <p className="px-3 text-xs text-muted-foreground">{note}</p>}
       {reviewing ? (
-        <div className="whitespace-pre-wrap px-3 py-2 text-sm">
-          <p className="mb-2 text-xs text-muted-foreground">{t("reviewingDiff")}</p>
-          {textSegments(value, edits).map((part, index) =>
-            part.edit ? (
-              <span key={part.edit.id} className="mx-0.5 inline rounded bg-gold/25 px-1">
-                <span className="text-muted-foreground line-through">{part.text}</span>{" "}
-                <span>{part.edit.replacement}</span>{" "}
-                <button type="button" className="text-xs font-medium text-primary" onClick={() => accept(part.edit!.id)}>
-                  {t("applyChange")}
-                </button>{" "}
-                <button type="button" className="text-xs text-muted-foreground" onClick={() => setEdits(dropTextEdit(edits, part.edit!.id))}>
-                  {t("ignoreChange")}
-                </button>
-              </span>
-            ) : (
-              <span key={`${index}-${part.text.slice(0, 12)}`}>{part.text}</span>
-            ),
-          )}
-        </div>
+        markedText
       ) : multiline ? (
         <Textarea
           rows={rows}
