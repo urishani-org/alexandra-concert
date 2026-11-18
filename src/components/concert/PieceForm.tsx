@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import type { Piece } from "@/lib/data";
 import { fmtDuration, parseDuration } from "@/lib/timeline";
-import { AiField } from "./AiAssist";
+import { AiField, markAiOff, useAiReady } from "./AiAssist";
 import { TextEditDialog } from "./TextEditDialog";
 
 type Props = {
@@ -30,6 +30,7 @@ function sameName(left: string, right: string) {
 
 export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props) {
   const { lang, t } = useI18n();
+  const aiReady = useAiReady();
   const [title, setTitle] = useState("");
   const [composer, setComposer] = useState("");
   const [duration, setDuration] = useState("0:00");
@@ -76,13 +77,19 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
       nextTitle ? ask("piece", nextTitle, nextComposer) : null,
       nextComposer ? ask("composer", nextComposer, nextTitle) : null,
     ]);
-    if (titleCheck && !titleCheck.ok) toast.error(titleCheck.error);
+    if (titleCheck && !titleCheck.ok) {
+      if (titleCheck.credits) markAiOff();
+      toast.error(titleCheck.credits ? t("aiCredits") : titleCheck.error);
+    }
     if (titleCheck?.ok && titleCheck.found && titleCheck.canonical && !sameName(titleCheck.canonical, nextTitle)) {
       result.title = { canonical: titleCheck.canonical, note: titleCheck.note };
     } else if (titleCheck?.ok && !titleCheck.found) {
       result.misses.push(titleCheck.note || t("noMatchKept"));
     }
-    if (composerCheck && !composerCheck.ok) toast.error(composerCheck.error);
+    if (composerCheck && !composerCheck.ok) {
+      if (composerCheck.credits) markAiOff();
+      toast.error(composerCheck.credits ? t("aiCredits") : composerCheck.error);
+    }
     if (composerCheck?.ok && composerCheck.found && composerCheck.canonical && !sameName(composerCheck.canonical, nextComposer)) {
       result.composer = { canonical: composerCheck.canonical, note: composerCheck.note };
     } else if (composerCheck?.ok && !composerCheck.found) {
@@ -171,6 +178,10 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
       return;
     }
     if (choice === "typed") {
+      await commit(nextTitle, nextComposer);
+      return;
+    }
+    if (aiReady === false) {
       await commit(nextTitle, nextComposer);
       return;
     }

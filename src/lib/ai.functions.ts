@@ -43,12 +43,12 @@ const OrderInput = z.object({
 
 export type AssistResult =
   | { ok: true; edits: { start: number; end: number; replacement: string }[] }
-  | { ok: false; error: string };
-export type DraftResult = { ok: true; text: string } | { ok: false; error: string };
+  | { ok: false; error: string; credits?: boolean };
+export type DraftResult = { ok: true; text: string } | { ok: false; error: string; credits?: boolean };
 export type NameResult =
   | { ok: true; found: boolean; canonical: string | null; note: string }
-  | { ok: false; error: string };
-export type OrderResult = { ok: true; order: string[]; reason: string } | { ok: false; error: string };
+  | { ok: false; error: string; credits?: boolean };
+export type OrderResult = { ok: true; order: string[]; reason: string } | { ok: false; error: string; credits?: boolean };
 
 function parse<T>(schema: z.ZodType<T>, input: unknown): T {
   const parsed = schema.safeParse(input);
@@ -56,12 +56,13 @@ function parse<T>(schema: z.ZodType<T>, input: unknown): T {
   return parsed.data;
 }
 
-function friendlyStatus(status: number): "busy" | "unavailable" {
-  if (status === 429 || status === 402) return "busy";
+function friendlyStatus(status: number): "busy" | "credits" | "unavailable" {
+  if (status === 402) return "credits";
+  if (status === 429) return "busy";
   return "unavailable";
 }
 
-async function complete(system: string, user: string, temperature: number): Promise<{ text: string } | { error: "busy" | "unavailable" | "empty" | "unconfigured" | "unmarked" }> {
+async function complete(system: string, user: string, temperature: number): Promise<{ text: string } | { error: "busy" | "credits" | "unavailable" | "empty" | "unconfigured" | "unmarked" }> {
   const key = process.env["LOVABLE_API_KEY"];
   if (!key) return { error: "unconfigured" };
   const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
@@ -86,18 +87,29 @@ async function complete(system: string, user: string, temperature: number): Prom
   return { text: text.trim() };
 }
 
-function errorText(kind: "busy" | "unavailable" | "empty" | "unconfigured" | "unmarked", language: "en" | "he"): string {
+type AiError = "busy" | "credits" | "unavailable" | "empty" | "unconfigured" | "unmarked";
+
+function errorText(kind: AiError, language: "en" | "he"): string {
   const he = language === "he";
   if (kind === "busy") return he ? "העוזר עמוס. נסו שוב בעוד רגע." : "The assistant is busy. Try again in a moment.";
   if (kind === "empty") return he ? "העוזר החזיר תשובה ריקה." : "The assistant returned an empty answer.";
-  if (kind === "unconfigured") {
+  if (kind === "credits" || kind === "unconfigured") {
     return he
-      ? "עזרת הכתיבה עדיין לא מחוברת. צריך את מפתח הבינה של Lovable בשרת."
-      : "Writing help is not connected yet. The Lovable AI key is missing on the server.";
+      ? "התמיכה בבינה מושבתת מחוסר קרדיטים. יש להמתין לחידושם."
+      : "Writing help is off because the credits have run out. Wait until they are renewed.";
   }
   if (kind === "unmarked") return he ? "לא הצלחנו לסמן את השינויים. נסו שוב." : "The changes could not be marked. Try again.";
   return he ? "עזרת הכתיבה אינה זמינה כרגע." : "Writing help is unavailable right now.";
 }
+
+function fail(kind: AiError, language: "en" | "he"): { ok: false; error: string; credits?: true } {
+  const credits = kind === "credits" || kind === "unconfigured";
+  return { ok: false, error: errorText(kind, language), ...(credits ? { credits: true as const } : {}) };
+}
+
+export const writingHelpStatus = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async () => ({ available: Boolean(process.env["LOVABLE_API_KEY"]) }));
 
 const LEVEL: Record<"spelling" | "syntax" | "style", string> = {
   spelling: "Fix only spelling mistakes and typos. Do not change wording, grammar, or style.",
@@ -142,7 +154,7 @@ export const assistText = createServerFn({ method: "POST" })
       data.text,
       data.level === "style" ? 0.3 : 0.1,
     );
-    if ("error" in result) return { ok: false, error: errorText(result.error, data.language) };
+    if ("error" in result) return fail(result.error, data.language);
     const { excerptEdits, spellingEdits } = await import("@/lib/text-edits");
     try {
       const parsed = z.object({
@@ -151,7 +163,7 @@ export const assistText = createServerFn({ method: "POST" })
       const edits = excerptEdits(data.text, parsed.changes, spelling ? "word" : "passage");
       return { ok: true, edits: edits.map(({ start, end, replacement }) => ({ start, end, replacement })) };
     } catch {
-      if (!spelling) return { ok: false, error: errorText("empty", data.language) };
+      if (!spelling) return fail("empty", data.language);
       const revised = result.text.trim().replace(/^```[a-z]*\n?/i, "").replace(/\n?```$/, "").trim();
       const edits = spellingEdits(data.text, revised);
       return { ok: true, edits: edits.map(({ start, end, replacement }) => ({ start, end, replacement })) };
@@ -175,7 +187,7 @@ export const draftSpokenText = createServerFn({ method: "POST" })
       JSON.stringify({ notes: data.notes, context: data.context ?? "" }),
       0.6,
     );
-    if ("error" in result) return { ok: false, error: errorText(result.error, data.language) };
+    if ("error" in result) return fail(result.error, data.language);
     return { ok: true, text: result.text.replace(/^["«]|["»]$/g, "").trim() };
   });
 
@@ -199,7 +211,7 @@ export const checkMusicName = createServerFn({ method: "POST" })
       JSON.stringify({ text: data.text, hint: data.hint ?? "" }),
       0.1,
     );
-    if ("error" in result) return { ok: false, error: errorText(result.error, data.language) };
+    if ("error" in result) return fail(result.error, data.language);
     try {
       const parsed = z
         .object({
@@ -212,7 +224,7 @@ export const checkMusicName = createServerFn({ method: "POST" })
       const canonical = parsed.canonical?.trim() || data.text;
       return { ok: true, found: true, canonical, note: parsed.note };
     } catch {
-      return { ok: false, error: errorText("empty", data.language) };
+      return fail("empty", data.language);
     }
   });
 
@@ -231,7 +243,7 @@ export const suggestProgramOrder = createServerFn({ method: "POST" })
       JSON.stringify(data.items),
       0.4,
     );
-    if ("error" in result) return { ok: false, error: errorText(result.error, data.language) };
+    if ("error" in result) return fail(result.error, data.language);
     try {
       const parsed = z
         .object({
@@ -248,6 +260,6 @@ export const suggestProgramOrder = createServerFn({ method: "POST" })
       }
       return { ok: true, order: parsed.order, reason: parsed.reason };
     } catch {
-      return { ok: false, error: errorText("empty", data.language) };
+      return fail("empty", data.language);
     }
   });

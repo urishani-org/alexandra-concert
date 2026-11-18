@@ -1,13 +1,14 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LogOut, Users } from "lucide-react";
+import { LogOut, Sparkles, Users, Volume2, VolumeX } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { LanguageToggle } from "@/components/concert/LanguageToggle";
-import { usePieces, useProfiles, useProgram, useRoles, useSettings, useInvalidate, type Piece, type ProgramItem } from "@/lib/data";
+import { usePieces, useProfiles, useProgram, useRoles, useSettings, useInvalidate, type Piece, type ProgramItem, type Settings } from "@/lib/data";
 import { useI18n } from "@/lib/i18n";
+import { buildDemo, type DemoBoard } from "@/lib/demo-concert";
 import { fill } from "@/lib/messages";
 import { canEditOthersPieces, canManageProgram } from "@/lib/roles";
 import { legacyOpening, publishedOpening, readOpening, type OpeningRecord } from "@/lib/opening";
@@ -51,7 +52,7 @@ export const Route = createFileRoute("/_authenticated/concert")({
 
 function ConcertPage() {
   const { user } = Route.useRouteContext();
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const refresh = useInvalidate();
@@ -77,6 +78,8 @@ function ConcertPage() {
   });
   const [hovered, setHovered] = useState<string | null>(null);
   const [form, setForm] = useState<{ owner: string; piece: Piece | null } | null>(null);
+  const [demo, setDemo] = useState<DemoBoard | null>(null);
+  const [speaking, setSpeaking] = useState(false);
   const boardRef = useRef<HTMLDivElement>(null);
 
   const myRoles = (roles.data ?? []).filter((role) => role.user_id === user.id).map((role) => role.role);
@@ -116,7 +119,30 @@ function ConcertPage() {
     (pieces.data ?? []).forEach((piece) => ids.add(piece.owner_id));
     return (profiles.data ?? []).filter((profile) => ids.has(profile.id));
   }, [roles.data, pieces.data, profiles.data]);
-  const usedIds = new Set(displayed.map((item) => item.piece_id).filter(Boolean) as string[]);
+  useEffect(() => () => window.speechSynthesis?.cancel(), []);
+
+  function stopExplain() {
+    window.speechSynthesis?.cancel();
+    setSpeaking(false);
+  }
+
+  function explain() {
+    if (speaking) {
+      stopExplain();
+      return;
+    }
+    const text = t("explainBody");
+    if (typeof window === "undefined" || !window.speechSynthesis) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = lang === "he" ? "he-IL" : "en-US";
+    const voice = window.speechSynthesis.getVoices().find((item) => item.lang.toLowerCase().startsWith(lang === "he" ? "he" : "en"));
+    if (voice) utterance.voice = voice;
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
+    setSpeaking(true);
+    window.speechSynthesis.speak(utterance);
+  }
 
   async function signOut() {
     await qc.cancelQueries();
@@ -302,17 +328,24 @@ function ConcertPage() {
     );
   }
 
-  const half = Math.ceil(performers.length / 2);
-  const left = performers.slice(0, half);
-  const right = performers.slice(half);
+  const boardPerformers = demo ? demo.profiles : performers;
+  const boardPieces = demo ? demo.pieces : (pieces.data ?? []);
+  const boardItems = demo ? demo.items : displayed;
+  const usedIds = new Set(boardItems.map((item) => item.piece_id).filter(Boolean) as string[]);
+  const boardPieceMap = demo ? new Map(demo.pieces.map((piece) => [piece.id, piece])) : pieceMap;
+  const boardProfiles = demo ? new Map(demo.profiles.map((profile) => [profile.id, profile])) : profileMap;
+  const boardSettings = demo ? demo.settings : settings.data;
+  const half = Math.ceil(boardPerformers.length / 2);
+  const left = boardPerformers.slice(0, half);
+  const right = boardPerformers.slice(half);
 
   const listFor = (perf: (typeof performers)[number]) => (
     <PerformerList
       key={perf.id}
       performer={perf}
-      pieces={(pieces.data ?? []).filter((piece) => piece.owner_id === perf.id)}
-      canEdit={perf.id === user.id || canEditAnyPiece}
-      canProgram={canManage}
+      pieces={boardPieces.filter((piece) => piece.owner_id === perf.id)}
+      canEdit={!demo && (perf.id === user.id || canEditAnyPiece)}
+      canProgram={Boolean(demo) || canManage}
       usedIds={usedIds}
       hovered={hovered}
       setHovered={setHovered}
@@ -320,11 +353,34 @@ function ConcertPage() {
       onEdit={(piece) => setForm({ owner: piece.owner_id, piece })}
       onDelete={async (piece) => {
         if (!confirm(fill(t("removePieceConfirm"), { title: piece.title }))) return;
+        if (demo) {
+          setDemo((current) => current && {
+            ...current,
+            pieces: current.pieces.filter((item) => item.id !== piece.id),
+            items: current.items.filter((item) => item.piece_id !== piece.id),
+          });
+          return;
+        }
         const { error } = await supabase.from("pieces").delete().eq("id", piece.id);
         if (error) toast.error(error.message);
         refresh("pieces", "program");
       }}
       onToProgram={async (piece) => {
+        if (demo) {
+          setDemo((current) => {
+            if (!current || current.items.some((item) => item.piece_id === piece.id)) return current;
+            const next: ProgramItem = {
+              id: crypto.randomUUID(),
+              position: current.items.length,
+              kind: "piece",
+              piece_id: piece.id,
+              break_minutes: 15,
+              created_at: new Date().toISOString(),
+            };
+            return { ...current, items: [...current.items, next] };
+          });
+          return;
+        }
         if (active) {
           const item: ProgramItem = {
             id: crypto.randomUUID(),
@@ -359,6 +415,19 @@ function ConcertPage() {
         </div>
         <div className="flex items-center gap-2">
           <LanguageToggle />
+          <Button
+            variant={demo ? "default" : "outline"}
+            size="sm"
+            onClick={() => {
+              stopExplain();
+              setDemo((current) => current ? null : buildDemo(lang));
+            }}
+          >
+            <Sparkles /> {demo ? t("demoBack") : t("demo")}
+          </Button>
+          <Button variant="outline" size="sm" onClick={explain}>
+            {speaking ? <VolumeX /> : <Volume2 />} {speaking ? t("explainStop") : t("explain")}
+          </Button>
           {!meIsListed && (
             <Button variant="outline" size="sm" onClick={() => setForm({ owner: user.id, piece: null })}>{t("startMyList")}</Button>
           )}
@@ -370,40 +439,46 @@ function ConcertPage() {
         </div>
       </header>
 
+      {speaking && <p className="mb-4 rounded-xl border bg-paper p-4 text-sm leading-relaxed">{t("explainBody")}</p>}
       <div ref={boardRef} className="relative grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1fr)] lg:gap-16">
         <div className="space-y-6">{left.map(listFor)}</div>
         <div className="lg:order-none">
-          {settings.data && (
+          {boardSettings && (
             <ProgramColumn
-              items={displayed}
-              pieces={pieceMap}
-              profiles={profileMap}
-              settings={settings.data}
-              canManage={canManage}
-              canAnnounce={canAnnounce}
+              items={boardItems}
+              pieces={boardPieceMap}
+              profiles={boardProfiles}
+              settings={boardSettings}
+              canManage={Boolean(demo) || canManage}
+              canAnnounce={Boolean(demo) || canAnnounce}
               roles={myRoles}
               hovered={hovered}
               setHovered={setHovered}
               refresh={refresh}
-              onItems={active ? saveItems : undefined}
-              opening={currentOpening}
-              onSaveOpening={openingVersions.isSuccess ? saveOpening : undefined}
-              versions={versions.data?.index ?? { activeId: null, versions: [] }}
-              activeVersion={active}
+              onItems={demo ? async (next) => { setDemo((current) => current && { ...current, items: next }); } : active ? saveItems : undefined}
+              opening={demo ? demo.opening : currentOpening}
+              onSaveOpening={demo ? async (next) => { setDemo((current) => current && { ...current, opening: next }); } : openingVersions.isSuccess ? saveOpening : undefined}
+              {...(demo ? { onSettings: (patch: Partial<Settings>) => setDemo((current) => current && { ...current, settings: { ...current.settings, ...patch } }) } : {})}
               userId={user.id}
               isAdmin={isAdmin}
-              onCreateVersion={createNamedVersion}
-              onSelectVersion={selectVersion}
-              onRenameVersion={renameVersion}
-              onDiscardVersion={removeVersion}
-              {...(openingVersions.isSuccess
+              {...(!demo
                 ? {
-                    openingVersions: openingVersions.data.index,
-                    activeOpeningVersion: activeOpening,
-                    onCreateOpeningVersion: createNamedOpening,
-                    onSelectOpeningVersion: selectOpening,
-                    onRenameOpeningVersion: renameOpening,
-                    onDiscardOpeningVersion: removeOpening,
+                    versions: versions.data?.index ?? { activeId: null, versions: [] },
+                    activeVersion: active,
+                    onCreateVersion: createNamedVersion,
+                    onSelectVersion: selectVersion,
+                    onRenameVersion: renameVersion,
+                    onDiscardVersion: removeVersion,
+                    ...(openingVersions.isSuccess
+                      ? {
+                          openingVersions: openingVersions.data.index,
+                          activeOpeningVersion: activeOpening,
+                          onCreateOpeningVersion: createNamedOpening,
+                          onSelectOpeningVersion: selectOpening,
+                          onRenameOpeningVersion: renameOpening,
+                          onDiscardOpeningVersion: removeOpening,
+                        }
+                      : {}),
                   }
                 : {})}
               serverWrites={viaServer}
@@ -411,7 +486,7 @@ function ConcertPage() {
           )}
         </div>
         <div className="space-y-6">{right.map(listFor)}</div>
-        <Arrows container={boardRef} hovered={hovered} deps={[pieces.data, displayed, performers.length]} />
+        <Arrows container={boardRef} hovered={hovered} deps={[boardPieces, boardItems, boardPerformers.length]} />
       </div>
 
       {form && (

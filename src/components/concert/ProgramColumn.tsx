@@ -13,6 +13,7 @@ import { useI18n } from "@/lib/i18n";
 import { fill, programPieceCount } from "@/lib/messages";
 import { canChangeOpeningPhase, canEditOpening, publishedOpening, type OpeningRecord } from "@/lib/opening";
 import { isPermutation } from "@/lib/roles";
+import { markAiOff, useAiReady } from "./AiAssist";
 import { TextEditDialog } from "./TextEditDialog";
 import { PieceDetails } from "./PieceDetails";
 import { ProgramVersionBar } from "./ProgramVersionBar";
@@ -47,6 +48,7 @@ type Props = {
   onRenameOpeningVersion?: (name: string) => Promise<void>;
   onDiscardOpeningVersion?: (id: string) => Promise<void>;
   serverWrites?: boolean;
+  onSettings?: (patch: Partial<Settings>) => void;
 };
 
 export function ProgramColumn({
@@ -78,8 +80,10 @@ export function ProgramColumn({
   onRenameOpeningVersion,
   onDiscardOpeningVersion,
   serverWrites,
+  onSettings,
 }: Props) {
   const { lang, t } = useI18n();
+  const aiReady = useAiReady();
   const [expanded, setExpanded] = useState(false);
   const [openingExpanded, setOpeningExpanded] = useState(false);
   const [editingOpening, setEditingOpening] = useState(false);
@@ -181,6 +185,10 @@ export function ProgramColumn({
   const authorName = openingRecord.authorId ? profiles.get(openingRecord.authorId)?.display_name : "";
 
   async function suggest() {
+    if (aiReady === false) {
+      toast.message(t("aiCredits"));
+      return;
+    }
     const playable = items.filter((item) => item.kind === "break" || item.piece_id);
     if (playable.length < 2) return;
     setSuggesting(true);
@@ -204,7 +212,8 @@ export function ProgramColumn({
         },
       });
       if (!result.ok) {
-        toast.error(result.error);
+        if (result.credits) markAiOff();
+        toast.error(result.credits ? t("aiCredits") : result.error);
         return;
       }
       if (!isPermutation(playable.map((item) => item.id), result.order)) {
@@ -231,8 +240,8 @@ export function ProgramColumn({
       </header>
 
       <div className="mt-4 grid grid-cols-3 gap-2 text-xs">
-        <Setting label={t("startsAt")} value={settings.start_time} editable={canManage} onSave={(value) => /^\d{1,2}:\d{2}$/.test(value) && updateSettings({ start_time: value })} />
-        <Setting label={t("changeover")} value={fmtDuration(settings.changeover_sec)} editable={canManage} onSave={(value) => { const seconds = parseDuration(value); if (seconds !== null) updateSettings({ changeover_sec: seconds }); }} />
+        <Setting label={t("startsAt")} value={settings.start_time} editable={canManage} onSave={(value) => /^\d{1,2}:\d{2}$/.test(value) && (onSettings ? onSettings({ start_time: value }) : updateSettings({ start_time: value }))} />
+        <Setting label={t("changeover")} value={fmtDuration(settings.changeover_sec)} editable={canManage} onSave={(value) => { const seconds = parseDuration(value); if (seconds === null) return; if (onSettings) onSettings({ changeover_sec: seconds }); else updateSettings({ changeover_sec: seconds }); }} />
         <div className="rounded-lg bg-primary px-2 py-1.5 text-center text-primary-foreground">
           <div className="text-[10px] uppercase tracking-wider opacity-75">{t("total")}</div>
           <div className="text-base font-semibold tabular-nums">{fmtDuration(totalSec)}</div>
@@ -247,7 +256,7 @@ export function ProgramColumn({
             <span className="font-display text-lg">{t("openingWords")}</span>
           </div>
           <div className="flex items-center gap-1">
-            <Setting compact label="" value={fmtDuration(settings.opening_sec)} editable={canManage || canAnnounce} onSave={(value) => { const seconds = parseDuration(value); if (seconds !== null) updateSettings({ opening_sec: seconds }); }} />
+            <Setting compact label="" value={fmtDuration(settings.opening_sec)} editable={canManage || canAnnounce} onSave={(value) => { const seconds = parseDuration(value); if (seconds === null) return; if (onSettings) onSettings({ opening_sec: seconds }); else updateSettings({ opening_sec: seconds }); }} />
             {!editingOpening && (
               <Button
                 variant="ghost"
@@ -363,7 +372,14 @@ export function ProgramColumn({
             {expanded ? <ChevronsDownUp /> : <ChevronsUpDown />} {expanded ? t("collapse") : t("expand")}
           </Button>
           {canManage && (
-            <Button variant="outline" size="sm" onClick={suggest} disabled={suggesting || items.length < 2}>
+            <Button
+              variant="outline"
+              size="sm"
+              className={cn(aiReady === false && "opacity-50")}
+              aria-disabled={aiReady === false}
+              onClick={suggest}
+              disabled={aiReady !== false && (suggesting || items.length < 2)}
+            >
               <WandSparkles /> {suggesting ? t("suggesting") : t("suggestOrder")}
             </Button>
           )}

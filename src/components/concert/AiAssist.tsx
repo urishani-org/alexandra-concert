@@ -1,12 +1,11 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import { WandSparkles } from "lucide-react";
 import { toast } from "sonner";
-import { assistText, checkMusicName, draftSpokenText } from "@/lib/ai.functions";
+import { assistText, checkMusicName, draftSpokenText, writingHelpStatus } from "@/lib/ai.functions";
 import { useI18n } from "@/lib/i18n";
 import { applyRemainingEdits, applyTextEdit, dropTextEdit, textSegments, type TextEdit } from "@/lib/text-edits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
@@ -14,6 +13,38 @@ type Level = "spelling" | "syntax" | "style";
 type Purpose = "piece" | "composer" | "announcement" | "links" | "opening" | "person" | "version";
 
 const LEVELS: Level[] = ["spelling", "syntax", "style"];
+
+let aiReady: boolean | null = null;
+let aiCheck: Promise<void> | null = null;
+const aiWatchers = new Set<(ready: boolean | null) => void>();
+
+function publishAiReady(ready: boolean | null) {
+  aiReady = ready;
+  aiWatchers.forEach((watch) => watch(ready));
+}
+
+export function markAiOff() {
+  publishAiReady(false);
+}
+
+export function useAiReady(): boolean | null {
+  const [ready, setReady] = useState(aiReady);
+  useEffect(() => {
+    aiWatchers.add(setReady);
+    if (aiReady === null && !aiCheck) {
+      aiCheck = writingHelpStatus()
+        .then((result) => publishAiReady(result.available))
+        .catch(() => publishAiReady(false))
+        .finally(() => {
+          aiCheck = null;
+        });
+    }
+    return () => {
+      aiWatchers.delete(setReady);
+    };
+  }, []);
+  return ready;
+}
 
 export function AiField({
   value,
@@ -48,6 +79,7 @@ export function AiField({
   docked?: boolean;
 }) {
   const { lang, t } = useI18n();
+  const ready = useAiReady();
   const [open, setOpen] = useState(false);
   const [level, setLevel] = useState<Level>("spelling");
   const [edits, setEdits] = useState<TextEdit[] | null>(null);
@@ -75,8 +107,22 @@ export function AiField({
     setOpen(false);
   }
 
-  async function run() {
+  function explainCredits() {
+    toast.message(t("aiCredits"));
+  }
+
+  function toggleAssistant() {
+    if (ready === false) explainCredits();
+    setOpen((current) => !current);
+  }
+
+  async function run(next: Level) {
+    if (ready === false) {
+      explainCredits();
+      return;
+    }
     if (purpose === "piece" || purpose === "composer") return;
+    setLevel(next);
     if (!value.trim()) {
       toast.message(t("writeFirst"));
       return;
@@ -85,10 +131,11 @@ export function AiField({
     setDraft(null);
     try {
       const result = await assistText({
-        data: { text: value, level, purpose, language: lang },
+        data: { text: value, level: next, purpose, language: lang },
       });
       if (!result.ok) {
-        toast.error(result.error);
+        if (result.credits) markAiOff();
+        toast.error(result.credits ? t("aiCredits") : result.error);
         return;
       }
       if (result.edits.length === 0) {
@@ -106,6 +153,10 @@ export function AiField({
   }
 
   async function lookUp() {
+    if (ready === false) {
+      explainCredits();
+      return;
+    }
     if (!lookup) return;
     if (!value.trim()) {
       toast.message(t("writeFirst"));
@@ -118,7 +169,8 @@ export function AiField({
         data: { kind: lookup, text: value.trim(), hint: lookupHint, language: lang },
       });
       if (!result.ok) {
-        toast.error(result.error);
+        if (result.credits) markAiOff();
+        toast.error(result.credits ? t("aiCredits") : result.error);
         return;
       }
       setNote(result.note);
@@ -136,6 +188,10 @@ export function AiField({
   }
 
   async function prepare() {
+    if (ready === false) {
+      explainCredits();
+      return;
+    }
     if (purpose !== "announcement" && purpose !== "opening") return;
     setBusy("draft");
     setEdits(null);
@@ -149,7 +205,8 @@ export function AiField({
         },
       });
       if (!result.ok) {
-        toast.error(result.error);
+        if (result.credits) markAiOff();
+        toast.error(result.credits ? t("aiCredits") : result.error);
         return;
       }
       setDraft(result.text);
@@ -171,22 +228,52 @@ export function AiField({
   const reviewing = edits !== null && edits.length > 0;
   const fieldClass = "border-0 bg-transparent shadow-none focus-visible:ring-0";
 
-  const levelChoices = (
+  const assistantButton = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      className={cn("h-7 px-2", ready === false && "opacity-50")}
+      aria-disabled={ready === false}
+      title={ready === false ? t("aiCredits") : t("digitalAssistant")}
+      onClick={toggleAssistant}
+    >
+      <WandSparkles />
+      {t("digitalAssistant")}
+    </Button>
+  );
+
+  const assistantActions = open && (
     <div className="flex flex-wrap gap-1">
-      {LEVELS.map((item) => (
-        <button
-          key={item}
-          type="button"
-          title={hints[item]}
-          className={cn(
-            "w-fit rounded-md border px-2 py-0.5 text-xs leading-tight",
-            level === item ? "border-primary bg-primary text-primary-foreground" : "bg-background",
-          )}
-          onClick={() => setLevel(item)}
-        >
-          {t(item)}
-        </button>
-      ))}
+      {nameOnly ? (
+        <Button type="button" size="sm" className={cn("h-7", ready === false && "opacity-50")} aria-disabled={ready === false} onClick={() => void lookUp()} disabled={ready !== false && busy !== null}>
+          {busy === "lookup" ? t("working") : t("lookUp")}
+        </Button>
+      ) : (
+        LEVELS.map((item) => (
+          <Button
+            key={item}
+            type="button"
+            size="sm"
+            className={cn("h-7", ready === false && "opacity-50")}
+            variant="outline"
+            title={ready === false ? t("aiCredits") : hints[item]}
+            aria-disabled={ready === false}
+            disabled={ready !== false && busy !== null}
+            onClick={() => void run(item)}
+          >
+            {busy === "run" && level === item ? t("working") : t(item)}
+          </Button>
+        ))
+      )}
+      {!nameOnly && allowOriginal && (
+        <Button type="button" size="sm" variant="outline" className={cn("h-7", ready === false && "opacity-50")} aria-disabled={ready === false} onClick={() => void prepare()} disabled={ready !== false && busy !== null}>
+          {busy === "draft" ? t("working") : purpose === "announcement" ? t("suggestSpeech") : t("prepareOriginal")}
+        </Button>
+      )}
+      <Button type="button" size="sm" variant="ghost" className="h-7" title={t("aiCloseKeeps")} onClick={acceptPending}>
+        {t("closeSuggestions")}
+      </Button>
     </div>
   );
 
@@ -216,22 +303,8 @@ export function AiField({
     return (
       <div className={cn("flex h-full min-h-0 flex-col rounded-md border border-input bg-background", className)}>
         <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1.5">
-          <span className="flex items-center gap-1 text-sm font-medium">
-            <WandSparkles className="size-4" />
-            AI
-          </span>
-          {levelChoices}
-          <Button type="button" size="sm" className="h-7" onClick={run} disabled={busy !== null}>
-            {busy === "run" ? t("working") : t("execute")}
-          </Button>
-          {allowOriginal && (
-            <Button type="button" size="sm" variant="outline" className="h-7" onClick={prepare} disabled={busy !== null}>
-              {busy === "draft" ? t("working") : purpose === "announcement" ? t("suggestSpeech") : t("prepareOriginal")}
-            </Button>
-          )}
-          <Button type="button" size="sm" variant="ghost" className="h-7" title={t("aiCloseKeeps")} onClick={acceptPending}>
-            {t("closeSuggestions")}
-          </Button>
+          {assistantButton}
+          {assistantActions}
           {note && <span className="text-xs text-muted-foreground">{note}</span>}
         </div>
         <div className="min-h-0 flex-1 overflow-hidden">
@@ -271,76 +344,9 @@ export function AiField({
 
   return (
     <div className={cn("rounded-md border border-input bg-background shadow-sm focus-within:ring-1 focus-within:ring-ring", className)}>
-      <div className="flex items-center justify-end gap-1 px-1 pt-1">
-        {reviewing && (
-          <Button type="button" variant="ghost" size="sm" className="h-7 px-2" onClick={acceptPending}>
-            {t("closeSuggestions")}
-          </Button>
-        )}
-        <Popover open={open} onOpenChange={(next) => {
-          if (!next && draft) {
-            onChange(draft);
-            setDraft(null);
-          }
-          setOpen(next);
-        }}>
-          <PopoverTrigger asChild>
-            <Button type="button" variant="ghost" size="sm" className="h-7 px-2" title={t("aiAssist")} aria-label={t("aiAssist")}>
-              <WandSparkles />
-              AI
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-[min(22rem,calc(100vw-2rem))] space-y-3">
-            {nameOnly ? (
-              <Button type="button" size="sm" onClick={lookUp} disabled={busy !== null}>
-                {busy === "lookup" ? t("lookupWorking") : t("lookUp")}
-              </Button>
-            ) : (
-              <>
-                <p className="text-sm font-medium">{t("assistChoose")}</p>
-                {levelChoices}
-                <p className="text-xs text-muted-foreground">{hints[level]}</p>
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" size="sm" onClick={run} disabled={busy !== null}>
-                    {busy === "run" ? t("working") : t("execute")}
-                  </Button>
-                  {allowOriginal && (
-                    <Button type="button" size="sm" variant="outline" onClick={prepare} disabled={busy !== null}>
-                      {busy === "draft" ? t("working") : t("prepareOriginal")}
-                    </Button>
-                  )}
-                </div>
-              </>
-            )}
-            {draft && (
-              <div className="space-y-2 rounded-md bg-muted p-2">
-                <p className="whitespace-pre-wrap text-sm">{draft}</p>
-                <div className="flex gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => {
-                      onChange(draft);
-                      setDraft(null);
-                      clearMarks();
-                      setOpen(false);
-                    }}
-                  >
-                    {t("useThis")}
-                  </Button>
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setDraft(null)}>
-                    {t("ignoreChange")}
-                  </Button>
-                </div>
-              </div>
-            )}
-            <div className="flex justify-end">
-              <Button type="button" size="sm" variant="ghost" onClick={acceptPending}>
-                {t("closeSuggestions")}
-              </Button>
-            </div>
-          </PopoverContent>
-        </Popover>
+      <div className="flex flex-wrap items-center justify-end gap-1 px-1 pt-1">
+        {assistantButton}
+        {assistantActions}
       </div>
       {note && <p className="px-3 text-xs text-muted-foreground">{note}</p>}
       {reviewing ? (
