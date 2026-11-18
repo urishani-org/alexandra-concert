@@ -1,38 +1,44 @@
 import { describe, expect, it } from "vitest";
-import { buildDemo, describeDemo } from "@/lib/demo-concert";
+import { describeDemo } from "@/lib/demo-concert";
+import { en, he } from "@/lib/messages";
 
 describe("demo explanation", () => {
-  it("names the players, the pieces, and the program order in English", () => {
-    const text = describeDemo(buildDemo("en"), "en");
-    const program = text.split("The program is arranged like this:")[1] ?? "";
-    expect(text).toContain("Noa Levi");
-    expect(text).toContain("Yonatan Azulay");
-    expect(text).toContain("Maya Sharabi");
-    expect(text).toContain("Dana and Ido");
-    expect(text).toContain("learned with Alexandra");
-    expect(program.indexOf("Nocturne")).toBeLessThan(program.indexOf("A Small Lullaby"));
-    expect(program.indexOf("A Small Lullaby")).toBeLessThan(program.indexOf("fifteen-minute break"));
-    expect(program.indexOf("fifteen-minute break")).toBeLessThan(program.indexOf("Gavotte"));
-    expect(program.indexOf("Gavotte")).toBeLessThan(program.indexOf("Hungarian Dance"));
-    expect(program.indexOf("Hungarian Dance")).toBeLessThan(program.indexOf("Light on the Stairs"));
-    expect(program.indexOf("Light on the Stairs")).toBeLessThan(program.indexOf("A Small Dance for Alexandra"));
-    expect(program).toContain("Evening of Roses by Yonatan Azulay is still outside the program");
+  it("describes lists and a program without naming pieces", () => {
+    const text = describeDemo("en");
+    expect(text).toContain("lists for several people");
+    expect(text).toContain("some classical, some original, and some learned with Alexandra");
+    expect(text).toContain("arranged together in a program");
+    expect(text).toContain("play with the shape of the program");
+    expect(text).toContain("cannot be saved");
+    expect(text).not.toContain("Nocturne");
+    expect(text).not.toContain("Chopin");
   });
 
-  it("names the players, the pieces, and the program order in Hebrew", () => {
-    const text = describeDemo(buildDemo("he"), "he");
-    const program = text.split("התוכנית מסודרת כך:")[1] ?? "";
-    expect(text).toContain("נועה לוי");
-    expect(text).toContain("יונתן אזולאי");
-    expect(text).toContain("מאיה שרעבי");
-    expect(text).toContain("דנה ואידו");
-    expect(text).toContain("ממה שלמדו אצל אלכסנדרה");
-    expect(program.indexOf("נוקטורן")).toBeLessThan(program.indexOf("שיר ערש קטן"));
-    expect(program.indexOf("שיר ערש קטן")).toBeLessThan(program.indexOf("הפסקה של רבע שעה"));
-    expect(program.indexOf("הפסקה של רבע שעה")).toBeLessThan(program.indexOf("גאבוט"));
-    expect(program.indexOf("גאבוט")).toBeLessThan(program.indexOf("מחול הונגרי"));
-    expect(program.indexOf("מחול הונגרי")).toBeLessThan(program.indexOf("מדרגות האור"));
-    expect(program.indexOf("מדרגות האור")).toBeLessThan(program.indexOf("ריקוד קטן לאלכסנדרה"));
-    expect(program).toContain("ערב של שושנים של יונתן אזולאי עדיין מחוץ לתוכנית");
+  it("stays in Hebrew without piece titles", () => {
+    const text = describeDemo("he");
+    expect(text).toContain("רשימות של כמה אנשים");
+    expect(text).toContain("חלקן קלאסיות, חלקן עצמאיות, וחלקן נלמדו אצל אלכסנדרה");
+    expect(text).toContain("משולבות בתוך תכנית");
+    expect(text).toContain("לשנות את מבנה התכנית");
+    expect(text).not.toContain("משחק");
+    expect(text).toContain("אי אפשר לשמור");
+    expect(text).not.toMatch(/[A-Za-z]/);
+    expect(text).not.toContain("נוקטורן");
+  });
+});
+
+describe("general explanation", () => {
+  it("talks about the group and the assistant credits", () => {
+    expect(en.explainBody).toContain("members of the group");
+    expect(en.explainBody).toContain("identification of the pieces");
+    expect(en.explainBody).toContain("accuracy of the texts");
+    expect(en.explainBody).toContain("credits");
+    expect(he.explainBody).toContain("חברי הקבוצה");
+    expect(he.explainBody).toContain("תכנית");
+    expect(he.explainBody).not.toContain("משחק");
+    expect(he.explainBody).toContain("דיוק הזיהוי של היצירות");
+    expect(he.explainBody).toContain("דיוק הטקסטים");
+    expect(he.explainBody).toContain("קרדיטים");
+    expect(he.explainBody).not.toMatch(/[A-Za-z]/);
   });
 });

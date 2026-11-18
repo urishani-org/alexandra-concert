@@ -133,7 +133,7 @@ function ConcertPage() {
       stopExplain();
       return;
     }
-    const text = demo ? describeDemo(demo, lang) : t("explainBody");
+    const text = demo ? describeDemo(lang) : t("explainBody");
     setSpoken(text);
     setSpeaking(true);
     if (typeof window === "undefined" || !window.speechSynthesis) return;
