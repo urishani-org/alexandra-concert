@@ -122,33 +122,40 @@ function ConcertPage() {
   }, [roles.data, pieces.data, profiles.data]);
   useEffect(() => () => window.speechSynthesis?.cancel(), []);
 
-  function stopExplain() {
+  function stopSpeech() {
     window.speechSynthesis?.cancel();
     setSpeaking(false);
+  }
+
+  function stopExplain() {
+    stopSpeech();
     setSpoken(null);
   }
 
+  function startSpeech(text: string) {
+    if (typeof window === "undefined" || !window.speechSynthesis) {
+      setSpeaking(false);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    setSpeaking(true);
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = lang === "he" ? "he-IL" : "en-US";
+    const voice = window.speechSynthesis.getVoices().find((item) => item.lang.toLowerCase().startsWith(lang === "he" ? "he" : "en"));
+    if (voice) utterance.voice = voice;
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
+    window.speechSynthesis.speak(utterance);
+  }
+
   function explain() {
-    if (speaking) {
+    if (spoken) {
       stopExplain();
       return;
     }
     const text = demo ? describeDemo(lang) : t("explainBody");
     setSpoken(text);
-    setSpeaking(true);
-    if (typeof window === "undefined" || !window.speechSynthesis) return;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = lang === "he" ? "he-IL" : "en-US";
-    const voice = window.speechSynthesis.getVoices().find((item) => item.lang.toLowerCase().startsWith(lang === "he" ? "he" : "en"));
-    if (voice) utterance.voice = voice;
-    const finish = () => {
-      setSpeaking(false);
-      setSpoken(null);
-    };
-    utterance.onend = finish;
-    utterance.onerror = finish;
-    window.speechSynthesis.speak(utterance);
+    startSpeech(text);
   }
 
   async function signOut() {
@@ -434,7 +441,7 @@ function ConcertPage() {
             <Sparkles /> {demo ? t("demoBack") : t("demo")}
           </Button>
           <Button variant="outline" size="sm" onClick={explain}>
-            {speaking ? <VolumeX /> : <Volume2 />} {speaking ? t("explainStop") : t("explain")}
+            {spoken ? <VolumeX /> : <Volume2 />} {spoken ? t("explainStop") : t("explain")}
           </Button>
           {!meIsListed && (
             <Button variant="outline" size="sm" onClick={() => setForm({ owner: user.id, piece: null })}>{t("startMyList")}</Button>
@@ -447,7 +454,37 @@ function ConcertPage() {
         </div>
       </header>
 
-      {spoken && <p className="mb-4 rounded-xl border bg-paper p-4 text-sm leading-relaxed">{spoken}</p>}
+      {spoken && (
+        <div className="mb-4 rounded-xl border bg-paper p-4">
+          <div className="mb-2 flex items-center gap-1">
+            <Button
+              type="button"
+              variant={speaking ? "default" : "ghost"}
+              size="icon"
+              className="size-8"
+              title={t("explainSpeak")}
+              aria-label={t("explainSpeak")}
+              aria-pressed={speaking}
+              onClick={() => startSpeech(spoken)}
+            >
+              <Volume2 />
+            </Button>
+            <Button
+              type="button"
+              variant={!speaking ? "default" : "ghost"}
+              size="icon"
+              className="size-8"
+              title={t("explainMute")}
+              aria-label={t("explainMute")}
+              aria-pressed={!speaking}
+              onClick={stopSpeech}
+            >
+              <VolumeX />
+            </Button>
+          </div>
+          <p className="text-sm leading-relaxed">{spoken}</p>
+        </div>
+      )}
       <div ref={boardRef} className="relative grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1fr)] lg:gap-16">
         <div className="space-y-6">{left.map(listFor)}</div>
         <div className="lg:order-none">
