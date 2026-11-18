@@ -15,6 +15,12 @@ describe("invite letter", () => {
     expect(letter.text).toContain("Hello Noa <script>,");
     expect(letter.text).toContain("Performer, Announcer");
     expect(letter.text).toContain(landingUrl);
+    expect(letter.text).toContain(
+      "Sign in with this email address (noa@example.com) using your own private account.",
+    );
+    expect(letter.text).toContain("You were invited by Uri Shani");
+    expect(letter.text).toContain("yuri.shani@gmail.com");
+    expect(letter.text).toContain("+972 54 697 6282");
     expect(letter.html).toContain(`<a href="${landingUrl}">${landingUrl}</a>`);
     expect(letter.html).toContain("Noa &lt;script&gt;");
     expect(letter.html).not.toContain("<script>");
@@ -33,5 +39,9 @@ describe("invite letter", () => {
     expect(letter.text).toContain("שלום נעה,");
     expect(letter.text).toContain("מנהל תוכנית");
     expect(letter.text).toContain(landingUrl);
+    expect(letter.text).toContain("יש להיכנס עם כתובת הדואר הזו (noa@example.com) בחשבון הפרטי שלכם.");
+    expect(letter.text).toContain("הוזמנתם על ידי אורי שני");
+    expect(letter.text).toContain("yuri.shani@gmail.com");
+    expect(letter.text).toContain("+972 54 697 6282");
   });
 });
