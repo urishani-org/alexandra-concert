@@ -1,12 +1,13 @@
 import { useState } from "react";
-import { ArrowRightToLine, ChevronDown, ChevronsDownUp, ChevronsUpDown, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
+import { ArrowRightToLine, ChevronDown, ChevronsDownUp, ChevronsUpDown, Maximize2, Minimize2, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { Piece, Profile } from "@/lib/data";
 import { useI18n } from "@/lib/i18n";
 import { pieceSummary } from "@/lib/messages";
 import { fmtDuration } from "@/lib/timeline";
-import { PieceDetails } from "./PieceDetails";
+import { PieceDetails, PieceFullView } from "./PieceDetails";
+import { PieceForm } from "./PieceForm";
 
 type Props = {
   performer: Profile;
@@ -20,12 +21,14 @@ type Props = {
   onEdit: (p: Piece) => void;
   onDelete: (p: Piece) => void;
   onToProgram: (p: Piece) => void;
+  onSaved: () => void;
 };
 
 export function PerformerList(props: Props) {
   const { performer, pieces, canEdit, canProgram, usedIds, hovered, setHovered } = props;
   const { lang, t } = useI18n();
   const [open, setOpen] = useState<Set<string>>(new Set());
+  const [large, setLarge] = useState<Set<string>>(new Set());
   const allOpen = pieces.length > 0 && pieces.every((p) => open.has(p.id));
   const total = pieces.reduce((s, p) => s + p.duration_sec, 0);
 
@@ -68,6 +71,7 @@ export function PerformerList(props: Props) {
       <ul className="space-y-2">
         {pieces.map((p) => {
           const isOpen = open.has(p.id);
+          const isLarge = large.has(p.id);
           const dim = hovered !== null && hovered !== p.id;
           return (
             <li
@@ -96,6 +100,21 @@ export function PerformerList(props: Props) {
                   )}
                   <span className="shrink-0 text-sm tabular-nums text-muted-foreground">{fmtDuration(p.duration_sec)}</span>
                 </button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-7"
+                  title={isLarge ? t("contractFrame") : t("expand")}
+                  aria-expanded={isLarge}
+                  onClick={() => setLarge((current) => {
+                    const next = new Set(current);
+                    if (next.has(p.id)) next.delete(p.id);
+                    else next.add(p.id);
+                    return next;
+                  })}
+                >
+                  {isLarge ? <Minimize2 /> : <Maximize2 />}
+                </Button>
                 {canEdit && (
                   <Button variant="ghost" size="icon" className="size-7" title={t("edit")} onClick={() => props.onEdit(p)}>
                     <Pencil />
@@ -107,7 +126,23 @@ export function PerformerList(props: Props) {
                   </Button>
                 )}
               </div>
-              {isOpen && (
+              {isLarge && (
+                <div className="mt-3 border-t pt-3">
+                  {canEdit ? (
+                    <PieceForm embedded open ownerId={performer.id} piece={p} onOpenChange={() => undefined} onSaved={props.onSaved} />
+                  ) : (
+                    <PieceFullView piece={p} />
+                  )}
+                  {canEdit && (
+                    <div className="mt-2 flex justify-end">
+                      <Button variant="ghost" size="sm" className="text-destructive" onClick={() => props.onDelete(p)}>
+                        <Trash2 /> {t("removePiece")}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+              {isOpen && !isLarge && (
                 <>
                   <PieceDetails piece={p} />
                   {p.taught_by_alexandra && (

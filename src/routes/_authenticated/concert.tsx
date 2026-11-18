@@ -372,6 +372,7 @@ function ConcertPage() {
         if (error) toast.error(error.message);
         refresh("pieces", "program");
       }}
+      onSaved={() => refresh("pieces")}
       onToProgram={async (piece) => {
         if (demo) {
           setDemo((current) => {

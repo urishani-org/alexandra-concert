@@ -4,9 +4,10 @@ import { supabase } from "@/integrations/supabase/client";
 import { checkMusicName } from "@/lib/ai.functions";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import type { Piece } from "@/lib/data";
 import { fmtDuration, parseDuration } from "@/lib/timeline";
@@ -19,6 +20,7 @@ type Props = {
   ownerId: string;
   piece?: Piece | null;
   onSaved: () => void;
+  embedded?: boolean;
 };
 
 type NameHit = { canonical: string; note: string };
@@ -28,7 +30,7 @@ function sameName(left: string, right: string) {
   return left.trim().toLocaleLowerCase() === right.trim().toLocaleLowerCase();
 }
 
-export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props) {
+export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved, embedded = false }: Props) {
   const { lang, t } = useI18n();
   const aiReady = useAiReady();
   const [title, setTitle] = useState("");
@@ -135,7 +137,7 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
         : await supabase.from("pieces").insert({ ...row, owner_id: ownerId, position: Date.now() % 1e9 });
       if (error) throw error;
       onSaved();
-      onOpenChange(false);
+      if (!embedded) onOpenChange(false);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("couldNotSave"));
     } finally {
@@ -208,25 +210,21 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
     taught ? "This piece was taught by Alexandra." : "",
   ].filter(Boolean).join(" ");
 
-  return (
-    <>
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className="max-h-[90vh] overflow-y-auto sm:max-w-lg"
-        onPointerDownOutside={(event) => { if (editingSpeech) event.preventDefault(); }}
-        onInteractOutside={(event) => { if (editingSpeech) event.preventDefault(); }}
-        onFocusOutside={(event) => { if (editingSpeech) event.preventDefault(); }}
-        onEscapeKeyDown={(event) => { if (editingSpeech) event.preventDefault(); }}
-      >
-        <DialogHeader>
-          <DialogTitle className="font-display text-2xl">{piece ? t("editPiece") : t("newPiece")}</DialogTitle>
-        </DialogHeader>
+  const fields = (
         <div className="grid gap-4">
           <Field label={t("pieceName")}>
-            <Input value={title} aria-label={t("pieceName")} onChange={(event) => { setTitle(event.target.value); setReview(null); }} />
+            {embedded ? (
+              <Textarea rows={2} value={title} aria-label={t("pieceName")} className="min-h-0 resize-y" onChange={(event) => { setTitle(event.target.value); setReview(null); }} />
+            ) : (
+              <Input value={title} aria-label={t("pieceName")} onChange={(event) => { setTitle(event.target.value); setReview(null); }} />
+            )}
           </Field>
           <Field label={t("composer")}>
-            <Input value={composer} aria-label={t("composer")} onChange={(event) => { setComposer(event.target.value); setReview(null); }} />
+            {embedded ? (
+              <Textarea rows={2} value={composer} aria-label={t("composer")} className="min-h-0 resize-y" onChange={(event) => { setComposer(event.target.value); setReview(null); }} />
+            ) : (
+              <Input value={composer} aria-label={t("composer")} onChange={(event) => { setComposer(event.target.value); setReview(null); }} />
+            )}
           </Field>
           <div className="grid grid-cols-3 gap-3">
             <Field label={t("playing")}>
@@ -240,7 +238,7 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
             </Field>
           </div>
           <Field label={t("announceText")}>
-            <p className="line-clamp-4 whitespace-pre-wrap text-sm text-muted-foreground">{announcement || t("openingEmpty")}</p>
+            <p className={embedded ? "whitespace-pre-wrap text-sm" : "line-clamp-4 whitespace-pre-wrap text-sm text-muted-foreground"}>{announcement || t("openingEmpty")}</p>
             <Button type="button" variant="outline" size="sm" onClick={() => { setSpeechBaseline(announcement); setEditingSpeech(true); }}>{t("editSpokenText")}</Button>
           </Field>
           <Field label={t("links")}>
@@ -286,12 +284,14 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
             </div>
           )}
         </div>
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>{t("cancel")}</Button>
-          <Button onClick={() => save()} disabled={saving}>{saving ? (review ? t("saving") : t("checkingNames")) : t("save")}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+  );
+  const actions = (
+    <div className="flex flex-wrap justify-end gap-2">
+      {!embedded && <Button variant="ghost" onClick={() => onOpenChange(false)}>{t("cancel")}</Button>}
+      <Button onClick={() => save()} disabled={saving}>{saving ? (review ? t("saving") : t("checkingNames")) : t("save")}</Button>
+    </div>
+  );
+  const speechEditor = (
     <TextEditDialog
       open={open && editingSpeech}
       onOpenChange={setEditingSpeech}
@@ -307,6 +307,37 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved }: Props
       onDiscard={() => setAnnouncement(speechBaseline)}
       onSave={saveSpeech}
     />
+  );
+
+  if (embedded) {
+    if (!open) return null;
+    return (
+      <div className="grid gap-4">
+        {fields}
+        {actions}
+        {speechEditor}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent
+          className="max-h-[90vh] overflow-y-auto sm:max-w-lg"
+          onPointerDownOutside={(event) => { if (editingSpeech) event.preventDefault(); }}
+          onInteractOutside={(event) => { if (editingSpeech) event.preventDefault(); }}
+          onFocusOutside={(event) => { if (editingSpeech) event.preventDefault(); }}
+          onEscapeKeyDown={(event) => { if (editingSpeech) event.preventDefault(); }}
+        >
+          <DialogHeader>
+            <DialogTitle className="font-display text-2xl">{piece ? t("editPiece") : t("newPiece")}</DialogTitle>
+          </DialogHeader>
+          {fields}
+          {actions}
+        </DialogContent>
+      </Dialog>
+      {speechEditor}
     </>
   );
 }

@@ -138,7 +138,7 @@ export const en = {
   applauseStat: "Applause",
 
   aiAssist: "Writing help",
-  digitalAssistant: "Digital assistant",
+  digitalAssistant: "AI advisor",
   aiCredits: "Writing help is off because the credits have run out. Wait until they are renewed.",
   assistChoose: "Choose spelling, syntax, or style, then run it.",
   spelling: "Spelling",

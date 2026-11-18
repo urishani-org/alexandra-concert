@@ -112,8 +112,12 @@ export function AiField({
   }
 
   function toggleAssistant() {
+    if (open) {
+      acceptPending();
+      return;
+    }
     if (ready === false) explainCredits();
-    setOpen((current) => !current);
+    setOpen(true);
   }
 
   async function run(next: Level) {
@@ -229,22 +233,25 @@ export function AiField({
   const fieldClass = "border-0 bg-transparent shadow-none focus-visible:ring-0";
 
   const assistantButton = (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      className={cn("h-7 px-2", ready === false && "opacity-50")}
-      aria-disabled={ready === false}
-      title={ready === false ? t("aiCredits") : t("digitalAssistant")}
-      onClick={toggleAssistant}
-    >
-      <WandSparkles />
-      {t("digitalAssistant")}
-    </Button>
+    <div className="flex shrink-0 justify-end border-t px-2 py-1.5">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className={cn("h-7 px-2", ready === false && "opacity-50")}
+        aria-expanded={open}
+        aria-disabled={ready === false}
+        title={ready === false ? t("aiCredits") : t("digitalAssistant")}
+        onClick={toggleAssistant}
+      >
+        <WandSparkles />
+        {t("digitalAssistant")}
+      </Button>
+    </div>
   );
 
   const assistantActions = open && (
-    <div className="flex flex-wrap gap-1">
+    <div className="flex shrink-0 flex-wrap gap-1 border-t px-2 py-1.5">
       {nameOnly ? (
         <Button type="button" size="sm" className={cn("h-7", ready === false && "opacity-50")} aria-disabled={ready === false} onClick={() => void lookUp()} disabled={ready !== false && busy !== null}>
           {busy === "lookup" ? t("working") : t("lookUp")}
@@ -302,11 +309,6 @@ export function AiField({
   if (docked && !nameOnly) {
     return (
       <div className={cn("flex h-full min-h-0 flex-col rounded-md border border-input bg-background", className)}>
-        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1.5">
-          {assistantButton}
-          {assistantActions}
-          {note && <span className="text-xs text-muted-foreground">{note}</span>}
-        </div>
         <div className="min-h-0 flex-1 overflow-hidden">
           {draft ? (
             <div className="flex h-full min-h-0 flex-col">
@@ -338,17 +340,16 @@ export function AiField({
             />
           )}
         </div>
+        {note && <p className="shrink-0 border-t px-3 py-1 text-xs text-muted-foreground">{note}</p>}
+        {assistantActions}
+        {assistantButton}
       </div>
     );
   }
 
   return (
     <div className={cn("rounded-md border border-input bg-background shadow-sm focus-within:ring-1 focus-within:ring-ring", className)}>
-      <div className="flex flex-wrap items-center justify-end gap-1 px-1 pt-1">
-        {assistantButton}
-        {assistantActions}
-      </div>
-      {note && <p className="px-3 text-xs text-muted-foreground">{note}</p>}
+      {note && <p className="px-3 pt-2 text-xs text-muted-foreground">{note}</p>}
       {reviewing ? (
         <div className="whitespace-pre-wrap px-3 py-2 text-sm">
           <p className="mb-2 text-xs text-muted-foreground">{t("reviewingDiff")}</p>
@@ -395,6 +396,8 @@ export function AiField({
           onKeyDown={onKeyDown}
         />
       )}
+      {assistantActions}
+      {assistantButton}
     </div>
   );
 }

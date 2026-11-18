@@ -4,6 +4,51 @@ import { useI18n } from "@/lib/i18n";
 import { fmtDuration } from "@/lib/timeline";
 import { AudioPlayer } from "./AudioPlayer";
 
+export function PieceFullView({ piece }: { piece: Piece }) {
+  const { t } = useI18n();
+  return (
+    <div className="grid gap-3 text-sm">
+      <Readout label={t("pieceName")} value={piece.title || t("untitled")} />
+      <Readout label={t("composer")} value={piece.composer} />
+      <div className="grid grid-cols-3 gap-2 text-xs">
+        <Stat label={t("playingStat")} value={fmtDuration(piece.duration_sec)} />
+        <Stat label={t("announceStat")} value={fmtDuration(piece.announce_sec)} />
+        <Stat label={t("applauseStat")} value={fmtDuration(piece.applause_sec)} />
+      </div>
+      <Readout label={t("announceText")} value={piece.announcement} />
+      {piece.links.length > 0 && (
+        <div className="grid gap-1">
+          <p className="text-xs text-muted-foreground">{t("links")}</p>
+          <ul className="space-y-1">
+            {piece.links.map((link) => (
+              <li key={link} className="break-all">
+                <a href={link} target="_blank" rel="noreferrer" className="text-primary underline-offset-2 hover:underline">{link}</a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {piece.audio_path && (
+        <div className="grid gap-1">
+          <p className="text-xs text-muted-foreground">{t("audio")}</p>
+          <AudioPlayer path={piece.audio_path} />
+        </div>
+      )}
+      {piece.taught_by_alexandra && <p className="text-sm font-medium text-gold-foreground">✦ {t("taughtBy")}</p>}
+    </div>
+  );
+}
+
+function Readout({ label, value }: { label: string; value: string }) {
+  if (!value.trim()) return null;
+  return (
+    <div className="grid gap-1">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="whitespace-pre-wrap break-words">{value}</p>
+    </div>
+  );
+}
+
 export function PieceDetails({ piece }: { piece: Piece }) {
   const { t } = useI18n();
   return (
