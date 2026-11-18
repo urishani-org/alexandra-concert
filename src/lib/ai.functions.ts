@@ -72,7 +72,7 @@ async function complete(system: string, user: string, temperature: number): Prom
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: "google/gemini-2.5-flash",
+      model: "google/gemini-3.8-flash",
       temperature,
       messages: [
         { role: "system", content: system },
@@ -113,8 +113,8 @@ export const writingHelpStatus = createServerFn({ method: "POST" })
 
 const LEVEL: Record<"spelling" | "syntax" | "style", string> = {
   spelling: "Fix only spelling mistakes and typos. Do not change wording, grammar, or style.",
-  syntax: "Fix only grammar, agreement, and sentence structure. Do not restyle, and do not change wording that is already grammatical.",
-  style: "Rewrite only passages whose tone could be warmer and clearer for a spoken concert text. Keep every fact. Do not invent names, works, or dates. Leave suitable sentences unchanged.",
+  syntax: "Fix only grammar, agreement, and sentence structure. Do not restyle, do not report spelling-only fixes, and do not change wording that is already grammatical.",
+  style: "Rewrite only passages whose tone could be warmer and clearer for a spoken concert text. Keep every fact. Do not invent names, works, or dates. Leave suitable sentences unchanged. Do not report changes that only fix spelling or grammar.",
 };
 
 const PURPOSE: Record<z.infer<typeof AssistInput>["purpose"], string> = {
