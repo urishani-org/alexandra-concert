@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { LanguageToggle } from "@/components/concert/LanguageToggle";
 import { usePieces, useProfiles, useProgram, useRoles, useSettings, useInvalidate, type Piece, type ProgramItem, type Settings } from "@/lib/data";
 import { useI18n } from "@/lib/i18n";
-import { buildDemo, type DemoBoard } from "@/lib/demo-concert";
+import { buildDemo, describeDemo, type DemoBoard } from "@/lib/demo-concert";
 import { fill } from "@/lib/messages";
 import { canEditOthersPieces, canManageProgram } from "@/lib/roles";
 import { legacyOpening, publishedOpening, readOpening, type OpeningRecord } from "@/lib/opening";
@@ -80,6 +80,7 @@ function ConcertPage() {
   const [form, setForm] = useState<{ owner: string; piece: Piece | null } | null>(null);
   const [demo, setDemo] = useState<DemoBoard | null>(null);
   const [speaking, setSpeaking] = useState(false);
+  const [spoken, setSpoken] = useState<string | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
 
   const myRoles = (roles.data ?? []).filter((role) => role.user_id === user.id).map((role) => role.role);
@@ -124,6 +125,7 @@ function ConcertPage() {
   function stopExplain() {
     window.speechSynthesis?.cancel();
     setSpeaking(false);
+    setSpoken(null);
   }
 
   function explain() {
@@ -131,16 +133,21 @@ function ConcertPage() {
       stopExplain();
       return;
     }
-    const text = t("explainBody");
+    const text = demo ? describeDemo(demo, lang) : t("explainBody");
+    setSpoken(text);
+    setSpeaking(true);
     if (typeof window === "undefined" || !window.speechSynthesis) return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = lang === "he" ? "he-IL" : "en-US";
     const voice = window.speechSynthesis.getVoices().find((item) => item.lang.toLowerCase().startsWith(lang === "he" ? "he" : "en"));
     if (voice) utterance.voice = voice;
-    utterance.onend = () => setSpeaking(false);
-    utterance.onerror = () => setSpeaking(false);
-    setSpeaking(true);
+    const finish = () => {
+      setSpeaking(false);
+      setSpoken(null);
+    };
+    utterance.onend = finish;
+    utterance.onerror = finish;
     window.speechSynthesis.speak(utterance);
   }
 
@@ -439,7 +446,7 @@ function ConcertPage() {
         </div>
       </header>
 
-      {speaking && <p className="mb-4 rounded-xl border bg-paper p-4 text-sm leading-relaxed">{t("explainBody")}</p>}
+      {spoken && <p className="mb-4 rounded-xl border bg-paper p-4 text-sm leading-relaxed">{spoken}</p>}
       <div ref={boardRef} className="relative grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1fr)] lg:gap-16">
         <div className="space-y-6">{left.map(listFor)}</div>
         <div className="lg:order-none">
