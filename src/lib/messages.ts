@@ -3,7 +3,7 @@ export const en = {
   english: "English",
   hebrew: "עברית",
 
-  landingEyebrow: "Annual Concert",
+  landingEyebrow: "SPECIAL CONCERT",
   landingTitle: "In Memory of Alexandra",
   landingIntro: "Performers gather their pieces, and together we shape the evening’s program.",
   enter: "Enter the program",
@@ -204,7 +204,7 @@ export const he: Record<MessageKey, string> = {
   english: "English",
   hebrew: "עברית",
 
-  landingEyebrow: "הקונצרט השנתי",
+  landingEyebrow: "קונצרט מיוחד",
   landingTitle: "לזכרה של אלכסנדרה",
   landingIntro: "הכנת רשימת יצירות של המבצעים ועיצוב משותף של תוכנית הערב.",
   enter: "אל התוכנית",
