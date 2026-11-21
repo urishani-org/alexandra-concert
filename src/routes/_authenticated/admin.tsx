@@ -11,7 +11,14 @@ import { Input } from "@/components/ui/input";
 import { discardInvite, sendInvite, setPersonRole, type InviteStep } from "@/lib/concert.functions";
 import { must, useInvalidate, useProfiles, useRoles, type AppRole } from "@/lib/data";
 import { useI18n } from "@/lib/i18n";
-import { inviteLetter, inviteMailto, landingPageUrl } from "@/lib/invite-letter";
+import {
+  inviteLetter,
+  inviteMailto,
+  landingPageUrl,
+  openMailtoInNewTab,
+  resolveConcertInviter,
+  type ConcertInviter,
+} from "@/lib/invite-letter";
 import { fill, type Lang, type MessageKey } from "@/lib/messages";
 import { ASSIGNABLE_ROLES, isAssignableRole, type AssignableRole } from "@/lib/roles";
 import { cn } from "@/lib/utils";
@@ -87,6 +94,7 @@ function InvitationPreview({
   adminEmail,
   roles,
   language,
+  inviter,
   testMode,
   sending,
   onCancel,
@@ -100,6 +108,7 @@ function InvitationPreview({
   adminEmail: string;
   roles: AssignableRole[];
   language: Lang;
+  inviter: ConcertInviter;
   testMode: boolean;
   sending: boolean;
   onCancel: () => void;
@@ -109,7 +118,7 @@ function InvitationPreview({
   sendLabel: string;
 }) {
   const landingUrl = landingPageUrl(window.location.origin);
-  const letter = inviteLetter({ name, email, roles, landingUrl, language });
+  const letter = inviteLetter({ name, email, roles, landingUrl, language, inviter });
   const splitAt = letter.text.indexOf(landingUrl);
   const before = splitAt >= 0 ? letter.text.slice(0, splitAt) : letter.text;
   const after = splitAt >= 0 ? letter.text.slice(splitAt + landingUrl.length) : "";
@@ -165,6 +174,7 @@ function AdminPage() {
   const [reviewing, setReviewing] = useState(false);
   const [report, setReport] = useState<InviteStep[] | null>(null);
   const adminAddress = user.email?.trim().toLowerCase() ?? "";
+  const concertInviter = resolveConcertInviter(profiles.data ?? [], roles.data ?? []);
 
   const isAdmin = (roles.data ?? []).some((role) => role.user_id === user.id && role.role === "admin");
   if (roles.isLoading) return null;
@@ -208,6 +218,7 @@ function AdminPage() {
       roles: picked,
       landingUrl: landingPageUrl(window.location.origin),
       language: letterLang,
+      inviter: concertInviter,
     });
     const prefix = testMode ? (letterLang === "he" ? "ניסוי: " : "TEST: ") : "";
     const to = testMode ? adminAddress : address;
@@ -218,8 +229,11 @@ function AdminPage() {
         cc,
         subject: `${prefix}${letter.subject}`,
         body: letter.text,
+        rtl: letterLang === "he",
       });
-      window.location.href = href;
+      if (!openMailtoInNewTab(href)) {
+        return { code: "mailtoFailed", ok: false, email: to };
+      }
       return cc
         ? { code: "mailtoOpened", ok: true, email: to, cc }
         : { code: "mailtoOpened", ok: true, email: to };
@@ -361,6 +375,7 @@ function AdminPage() {
               adminEmail={adminAddress}
               roles={picked}
               language={letterLang}
+              inviter={concertInviter}
               testMode={testMode}
               sending={sending}
               onCancel={() => {

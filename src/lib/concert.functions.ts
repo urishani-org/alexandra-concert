@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { inviteLetter, landingPageUrl } from "@/lib/invite-letter";
+import { inviteLetter, landingPageUrl, resolveConcertInviter } from "@/lib/invite-letter";
 import { isAssignableRole, rolesGrantedByAdmin, type AssignableRole } from "@/lib/roles";
 
 const InviteInput = z.object({
@@ -244,12 +244,17 @@ export const sendInvite = createServerFn({ method: "POST" })
       };
     }
 
+    const [{ data: profileRows }, { data: roleRows }] = await Promise.all([
+      supabaseAdmin.from("profiles").select("id, display_name, email"),
+      supabaseAdmin.from("user_roles").select("user_id, role"),
+    ]);
     const letter = inviteLetter({
       name: data.name,
       email: data.email,
       roles: uniqueRoles,
       landingUrl: landingPageUrl(originOf(data.origin)),
       language: data.language,
+      inviter: resolveConcertInviter(profileRows ?? [], roleRows ?? []),
     });
     const delivery = await sendInvitationLetters({
       to: data.email,

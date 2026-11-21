@@ -7,6 +7,42 @@ const ROLE_KEY = {
   announcer: "roleAnnouncer",
 } as const;
 
+const KNOWN_PHONES: Record<string, string> = {
+  "uri.shani@gmail.com": "+972 54 697 6282",
+};
+
+export type ConcertInviter = {
+  name: string;
+  email: string;
+  phone?: string;
+};
+
+const FALLBACK_INVITER: ConcertInviter = {
+  name: "Uri Shani",
+  email: "uri.shani@gmail.com",
+  phone: "+972 54 697 6282",
+};
+
+/** Prefer a concert manager; if none, use the admin. */
+export function resolveConcertInviter(
+  people: readonly { id: string; display_name: string | null; email: string | null }[],
+  roles: readonly { user_id: string; role: string }[],
+): ConcertInviter {
+  const byId = new Map(people.map((person) => [person.id, person]));
+  const pick = (role: string): ConcertInviter | null => {
+    for (const row of roles) {
+      if (row.role !== role) continue;
+      const person = byId.get(row.user_id);
+      const email = person?.email?.trim().toLowerCase() ?? "";
+      if (!email.includes("@")) continue;
+      const name = person?.display_name?.trim() || email;
+      return { name, email, phone: KNOWN_PHONES[email] };
+    }
+    return null;
+  };
+  return pick("manager") ?? pick("admin") ?? FALLBACK_INVITER;
+}
+
 export function landingPageUrl(origin: string): string {
   const url = new URL(origin);
   url.pathname = "/";
@@ -21,6 +57,7 @@ export function inviteLetter(input: {
   roles: readonly AssignableRole[];
   landingUrl: string;
   language: Lang;
+  inviter: ConcertInviter;
 }): { subject: string; text: string; html: string } {
   const messages = input.language === "he" ? he : en;
   const roles = ASSIGNABLE_ROLES.filter((role) => input.roles.includes(role))
@@ -31,6 +68,9 @@ export function inviteLetter(input: {
     email: input.email.trim(),
     roles,
     url: input.landingUrl,
+    inviter: input.inviter.name.trim(),
+    inviterEmail: input.inviter.email.trim(),
+    inviterPhone: input.inviter.phone ? `\n${input.inviter.phone.trim()}` : "",
   };
   const subject = fill(messages.inviteSubject, values);
   const text = fill(messages.inviteBody, values);
@@ -40,11 +80,13 @@ export function inviteLetter(input: {
     escapedUrl,
     `<a href="${escapedUrl}" dir="ltr">${escapedUrl}</a>`,
   );
-  const dir = input.language === "he" ? "rtl" : "ltr";
+  const rtl = input.language === "he";
+  const dir = rtl ? "rtl" : "ltr";
+  const lang = rtl ? "he" : "en";
   return {
     subject,
     text,
-    html: `<div dir="${dir}" style="direction:${dir};text-align:${dir === "rtl" ? "right" : "left"}">${linked.replace(/\n/g, "<br>")}</div>`,
+    html: `<div lang="${lang}" dir="${dir}" style="direction:${dir};text-align:${rtl ? "right" : "left"};unicode-bidi:embed">${linked.replace(/\n/g, "<br>")}</div>`,
   };
 }
 
@@ -54,16 +96,33 @@ export function inviteMailto(input: {
   cc?: string | null;
   subject: string;
   body: string;
+  rtl?: boolean;
 }): string {
+  // RLE…PDF keeps Hebrew plain-text bodies right-to-left in many mail apps.
+  const body = input.rtl ? `\u202B${input.body}\u202C` : input.body;
   const parts = [
     `subject=${encodeURIComponent(input.subject)}`,
-    `body=${encodeURIComponent(input.body)}`,
+    `body=${encodeURIComponent(body)}`,
   ];
   const cc = input.cc?.trim();
   if (cc && cc.toLowerCase() !== input.to.trim().toLowerCase()) {
     parts.push(`cc=${encodeURIComponent(cc)}`);
   }
   return `mailto:${encodeURIComponent(input.to.trim())}?${parts.join("&")}`;
+}
+
+/** Trigger mailto without navigating away from the current page. */
+export function openMailtoInNewTab(href: string): boolean {
+  if (typeof document === "undefined") return false;
+  const anchor = document.createElement("a");
+  anchor.href = href;
+  anchor.target = "_blank";
+  anchor.rel = "noopener noreferrer";
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  return true;
 }
 
 function escapeHtml(value: string): string {

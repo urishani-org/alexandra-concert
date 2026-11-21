@@ -1,5 +1,17 @@
-import { describe, expect, it } from "vitest";
-import { inviteLetter, inviteMailto, landingPageUrl } from "@/lib/invite-letter";
+import { describe, expect, it, vi } from "vitest";
+import {
+  inviteLetter,
+  inviteMailto,
+  landingPageUrl,
+  openMailtoInNewTab,
+  resolveConcertInviter,
+} from "@/lib/invite-letter";
+
+const inviter = {
+  name: "Uri Shani",
+  email: "uri.shani@gmail.com",
+  phone: "+972 54 697 6282",
+};
 
 describe("invite letter", () => {
   it("keeps the landing page address in the letter the admin reviews", () => {
@@ -11,15 +23,16 @@ describe("invite letter", () => {
       roles: ["announcer", "performer"],
       landingUrl,
       language: "en",
+      inviter,
     });
     expect(letter.text).toContain("Hello Noa <script>,");
     expect(letter.text).toContain(
       "This is an invitation to participate in the organization and performance of the upcoming concert in memory of Alexandra.",
     );
-    expect(letter.text).toContain("Performer, Announcer");
+    expect(letter.text).toContain("You are authorized for: Performer, Announcer.");
     expect(letter.text).toContain(landingUrl);
     expect(letter.text).toContain(
-      "This email is intended for one person. Please authenticate with your private email ID (noa@example.com).",
+      "Please log in using your email (noa@example.com), then enter the program section.",
     );
     expect(letter.text).toContain("You were invited by Uri Shani");
     expect(letter.text).toContain("uri.shani@gmail.com");
@@ -38,17 +51,20 @@ describe("invite letter", () => {
       roles: ["manager"],
       landingUrl,
       language: "he",
+      inviter,
     });
     expect(letter.subject).toContain("הזמנה");
     expect(letter.text).toContain("שלום נעה,");
     expect(letter.text).toContain("הזמנה להשתתף בהכנת ניהול וביצוע הקונצרט המתוכנן לזכרה של אלכסנדרה.");
-    expect(letter.text).toContain("מנהל תוכנית");
+    expect(letter.text).toContain("ההרשאות שלך: מנהל תוכנית.");
     expect(letter.text).toContain(landingUrl);
-    expect(letter.text).toContain("המייל מיועד לאדם אחד. יש להזדהות עם כתובת הדואר הפרטית שלך (noa@example.com).");
-    expect(letter.text).toContain("הוזמנת על ידי אורי שני");
+    expect(letter.text).toContain("יש להיכנס עם כתובת הדואר שלך (noa@example.com), ואז להיכנס לאזור התוכנית.");
+    expect(letter.text).toContain("הוזמנת על ידי Uri Shani");
     expect(letter.text).toContain("uri.shani@gmail.com");
     expect(letter.text).toContain("+972 54 697 6282");
     expect(letter.html).toContain(`dir="rtl"`);
+    expect(letter.html).toContain(`lang="he"`);
+    expect(letter.html).toContain("text-align:right");
   });
 
   it("builds a mailto link with subject, body, and optional cc", () => {
@@ -62,5 +78,56 @@ describe("invite letter", () => {
     expect(href).toContain("subject=Hello");
     expect(href).toContain("body=Line%20one%0ALine%20two");
     expect(href).toContain("cc=uri.shani%40gmail.com");
+  });
+
+  it("marks Hebrew mailto bodies as RTL", () => {
+    const href = inviteMailto({
+      to: "noa@example.com",
+      subject: "הזמנה",
+      body: "שלום",
+      rtl: true,
+    });
+    expect(href).toContain(encodeURIComponent("\u202Bשלום\u202C"));
+  });
+
+  it("opens mailto without replacing the current page location", () => {
+    const clicks: string[] = [];
+    const original = document.createElement.bind(document);
+    const created: HTMLAnchorElement[] = [];
+    vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+      const el = original(tag);
+      if (tag === "a") {
+        created.push(el as HTMLAnchorElement);
+        el.click = () => {
+          clicks.push((el as HTMLAnchorElement).href);
+        };
+      }
+      return el;
+    });
+    expect(openMailtoInNewTab("mailto:noa%40example.com?subject=Hi")).toBe(true);
+    expect(created[0]?.target).toBe("_blank");
+    expect(clicks.length).toBe(1);
+  });
+});
+
+describe("concert inviter", () => {
+  const people = [
+    { id: "a1", display_name: "Admin Person", email: "admin@example.com" },
+    { id: "m1", display_name: "Maya Manager", email: "maya@example.com" },
+  ];
+
+  it("prefers a manager over the admin", () => {
+    expect(
+      resolveConcertInviter(people, [
+        { user_id: "a1", role: "admin" },
+        { user_id: "m1", role: "manager" },
+      ]),
+    ).toEqual({ name: "Maya Manager", email: "maya@example.com", phone: undefined });
+  });
+
+  it("falls back to the admin when there is no manager", () => {
+    expect(
+      resolveConcertInviter(people, [{ user_id: "a1", role: "admin" }]),
+    ).toEqual({ name: "Admin Person", email: "admin@example.com", phone: undefined });
   });
 });
