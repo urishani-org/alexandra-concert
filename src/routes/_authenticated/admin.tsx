@@ -1,19 +1,19 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { ArrowLeft, Trash2 } from "lucide-react";
+import { ArrowLeft, Mail, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { LanguageToggle } from "@/components/concert/LanguageToggle";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { discardInvite, sendInvite, setPersonRole } from "@/lib/concert.functions";
+import { discardInvite, sendInvite, setPersonRole, type InviteStep } from "@/lib/concert.functions";
 import { must, useInvalidate, useProfiles, useRoles, type AppRole } from "@/lib/data";
 import { useI18n } from "@/lib/i18n";
 import { inviteLetter, landingPageUrl } from "@/lib/invite-letter";
 import { fill, type Lang, type MessageKey } from "@/lib/messages";
-import { ASSIGNABLE_ROLES, type AssignableRole } from "@/lib/roles";
+import { ASSIGNABLE_ROLES, isAssignableRole, type AssignableRole } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/admin")({
@@ -40,11 +40,48 @@ const ROLE_LABEL: Record<AssignableRole, MessageKey> = {
   announcer: "roleAnnouncer",
 };
 
+function describeStep(step: InviteStep, t: (key: MessageKey) => string): string {
+  switch (step.code) {
+    case "sender":
+      return fill(t("inviteStepSender"), { from: step.from });
+    case "emailConfigMissing":
+      return t("inviteStepConfigMissing");
+    case "testMode":
+      return fill(t("inviteStepTestMode"), { admin: step.admin, invitee: step.invitee });
+    case "accountCreated":
+      return fill(t("inviteStepAccountCreated"), { email: step.email });
+    case "accountUpdated":
+      return fill(t("inviteStepAccountUpdated"), { email: step.email });
+    case "accountSaved":
+      return fill(t("inviteStepAccountSaved"), { email: step.email });
+    case "accountSkippedTest":
+      return t("inviteStepAccountSkippedTest");
+    case "signinSent":
+      return fill(t(step.ok ? "inviteStepSigninSent" : "inviteStepSigninFailed"), { email: step.email });
+    case "signinSkippedTest":
+      return t("inviteStepSigninSkippedTest");
+    case "letterSent":
+      return fill(t("inviteStepLetterSent"), { email: step.email });
+    case "letterFailed":
+      return fill(t("inviteStepLetterFailed"), { email: step.email });
+    case "copySent":
+      return fill(t("inviteStepCopySent"), { email: step.email });
+    case "copyFailed":
+      return fill(t("inviteStepCopyFailed"), { email: step.email });
+    case "copySkippedSame":
+      return t("inviteStepCopySkippedSame");
+    case "copySkippedTest":
+      return t("inviteStepCopySkippedTest");
+  }
+}
+
 function InvitationPreview({
   name,
   email,
+  adminEmail,
   roles,
   language,
+  testMode,
   sending,
   onCancel,
   onSend,
@@ -54,8 +91,10 @@ function InvitationPreview({
 }: {
   name: string;
   email: string;
+  adminEmail: string;
   roles: AssignableRole[];
   language: Lang;
+  testMode: boolean;
   sending: boolean;
   onCancel: () => void;
   onSend: () => void;
@@ -68,9 +107,14 @@ function InvitationPreview({
   const splitAt = letter.text.indexOf(landingUrl);
   const before = splitAt >= 0 ? letter.text.slice(0, splitAt) : letter.text;
   const after = splitAt >= 0 ? letter.text.slice(splitAt + landingUrl.length) : "";
+  const deliverTo = testMode ? adminEmail || "—" : email;
+  const copyLine = testMode ? null : adminEmail || "—";
   return (
     <div className="rounded-xl border bg-background p-4" dir={language === "he" ? "rtl" : "ltr"}>
       <p className="text-sm text-muted-foreground">{previewLabel}</p>
+      <p className="mt-1 text-xs text-muted-foreground" dir="ltr">
+        {testMode ? `TEST → ${deliverTo}` : `${deliverTo}${copyLine ? ` · copy → ${copyLine}` : ""}`}
+      </p>
       <p className="mt-3 text-sm font-medium">{letter.subject}</p>
       <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
         {before}
@@ -107,8 +151,12 @@ function AdminPage() {
   const [name, setName] = useState("");
   const [picked, setPicked] = useState<AssignableRole[]>(["performer"]);
   const [letterLang, setLetterLang] = useState<Lang>("he");
+  const [testMode, setTestMode] = useState(false);
+  const [letterOnly, setLetterOnly] = useState(false);
   const [sending, setSending] = useState(false);
   const [reviewing, setReviewing] = useState(false);
+  const [report, setReport] = useState<InviteStep[] | null>(null);
+  const adminAddress = user.email?.trim().toLowerCase() ?? "";
 
   const isAdmin = (roles.data ?? []).some((role) => role.user_id === user.id && role.role === "admin");
   if (roles.isLoading) return null;
@@ -129,7 +177,17 @@ function AdminPage() {
 
   function openReview() {
     if (!formReady()) return;
+    setLetterOnly(false);
     setReviewing(true);
+  }
+
+  function openResend(person: { email: string; name: string; roles: AssignableRole[] }) {
+    setEmail(person.email);
+    setName(person.name);
+    setPicked(person.roles.length ? person.roles : ["performer"]);
+    setLetterOnly(true);
+    setReviewing(true);
+    setReport(null);
   }
 
   async function invite() {
@@ -139,13 +197,25 @@ function AdminPage() {
     setSending(true);
     try {
       const result = await sendInvite({
-        data: { email: address, name: person, roles: picked, origin: window.location.origin, language: letterLang },
+        data: {
+          email: address,
+          name: person,
+          roles: picked,
+          origin: window.location.origin,
+          language: letterLang,
+          testMode,
+          letterOnly,
+        },
       });
       const key = result.status === "invited" ? "invited" : result.status === "updated" ? "inviteUpdated" : "inviteNoEmail";
-      toast.success(`${fill(t(key), { email: address })} ${t(result.copied ? "inviteCopied" : "inviteNotCopied")}`);
-      setEmail("");
-      setName("");
+      setReport(result.steps);
+      toast.success(fill(t(key), { email: address }));
+      if (!testMode) {
+        setEmail("");
+        setName("");
+      }
       setReviewing(false);
+      setLetterOnly(false);
       refresh("invites", "roles", "profiles");
     } catch (error) {
       const primary = picked.includes("performer") ? "performer" : picked[0]!;
@@ -156,6 +226,7 @@ function AdminPage() {
         setEmail("");
         setName("");
         setReviewing(false);
+        setLetterOnly(false);
         refresh("invites");
       }
     } finally {
@@ -232,6 +303,13 @@ function AdminPage() {
               </button>
             </div>
           </div>
+          <label className="flex items-start gap-2 text-sm">
+            <Checkbox checked={testMode} onCheckedChange={(value) => setTestMode(value === true)} className="mt-0.5" />
+            <span>
+              <span className="block">{t("inviteTestMode")}</span>
+              <span className="block text-xs text-muted-foreground">{t("inviteTestModeHelp")}</span>
+            </span>
+          </label>
           {!reviewing ? (
             <div>
               <Button onClick={openReview} disabled={sending}>{t("invite")}</Button>
@@ -240,25 +318,60 @@ function AdminPage() {
             <InvitationPreview
               name={name.trim()}
               email={email.trim().toLowerCase()}
+              adminEmail={adminAddress}
               roles={picked}
               language={letterLang}
+              testMode={testMode}
               sending={sending}
-              onCancel={() => setReviewing(false)}
+              onCancel={() => {
+                setReviewing(false);
+                setLetterOnly(false);
+              }}
               onSend={invite}
-              previewLabel={t("invitePreview")}
+              previewLabel={fill(t(testMode ? "invitePreviewTest" : "invitePreview"), {
+                email: email.trim().toLowerCase(),
+                admin: adminAddress || "—",
+              })}
               cancelLabel={t("cancel")}
               sendLabel={sending ? t("inviting") : t("sendLetter")}
             />
           )}
         </div>
+        {report && report.length > 0 && (
+          <div className="mt-4 rounded-xl border bg-background p-4">
+            <h3 className="text-sm font-medium">{t("inviteReportTitle")}</h3>
+            <ol className="mt-2 list-decimal space-y-1 ps-5 text-sm leading-relaxed">
+              {report.map((step, index) => (
+                <li key={`${step.code}-${index}`} className={step.ok ? "text-foreground" : "text-destructive"}>
+                  {describeStep(step, t)}
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
         <p className="mt-3 text-xs text-muted-foreground">{t("roleHint")}</p>
         {pending.length > 0 && (
           <ul className="mt-4 divide-y text-sm">
             <li className="pb-1 text-xs uppercase tracking-wider text-muted-foreground">{t("pending")}</li>
             {pending.map((invite) => (
-              <li key={invite.email} className="flex items-center justify-between py-2">
-                <span>{invite.email} <span className="text-muted-foreground">· {t(invite.role === "admin" ? "roleAdmin" : ROLE_LABEL[invite.role])}</span></span>
-                <Button variant="ghost" size="icon" className="size-7" title={t("removeInvite")} onClick={() => removeInvite(invite.email)}><Trash2 /></Button>
+              <li key={invite.email} className="flex items-center justify-between gap-2 py-2">
+                <span>{invite.email} <span className="text-muted-foreground">· {t(invite.role === "admin" ? "roleAdmin" : ROLE_LABEL[invite.role as AssignableRole] ?? "rolePerformer")}</span></span>
+                <div className="flex items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    title={t("resendLetter")}
+                    onClick={() => openResend({
+                      email: invite.email,
+                      name: invite.email.split("@")[0] || invite.email,
+                      roles: isAssignableRole(invite.role) ? [invite.role] : ["performer"],
+                    })}
+                  >
+                    <Mail />
+                  </Button>
+                  <Button variant="ghost" size="icon" className="size-7" title={t("removeInvite")} onClick={() => removeInvite(invite.email)}><Trash2 /></Button>
+                </div>
               </li>
             ))}
           </ul>
@@ -271,9 +384,27 @@ function AdminPage() {
           {(profiles.data ?? []).map((profile) => {
             const mine = (roles.data ?? []).filter((role) => role.user_id === profile.id);
             const admin = mine.some((role) => role.role === "admin");
+            const assignable = ASSIGNABLE_ROLES.filter((role) => mine.some((item) => item.role === role));
+            const address = profile.email?.trim().toLowerCase() ?? "";
             return (
               <li key={profile.id} className="py-3">
-                <div className="font-medium">{profile.display_name} <span className="text-sm font-normal text-muted-foreground">{profile.email}</span></div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-medium">{profile.display_name} <span className="text-sm font-normal text-muted-foreground">{profile.email}</span></div>
+                  {address && !admin && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => openResend({
+                        email: address,
+                        name: profile.display_name?.trim() || address.split("@")[0] || address,
+                        roles: assignable.length ? assignable : ["performer"],
+                      })}
+                    >
+                      <Mail /> {t("resendLetter")}
+                    </Button>
+                  )}
+                </div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {admin && <span className="rounded-md bg-primary px-3 py-1 text-xs text-primary-foreground">{t("roleAdmin")}</span>}
                   {ASSIGNABLE_ROLES.map((role) => {

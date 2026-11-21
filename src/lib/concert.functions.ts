@@ -10,7 +10,26 @@ const InviteInput = z.object({
   roles: z.array(z.enum(["performer", "manager", "announcer"])).min(1).max(3),
   origin: z.string().url(),
   language: z.enum(["en", "he"]),
+  testMode: z.boolean().optional(),
+  letterOnly: z.boolean().optional(),
 });
+
+export type InviteStep =
+  | { code: "sender"; ok: true; from: string }
+  | { code: "emailConfigMissing"; ok: false }
+  | { code: "testMode"; ok: true; admin: string; invitee: string }
+  | { code: "accountCreated"; ok: true; email: string }
+  | { code: "accountUpdated"; ok: true; email: string }
+  | { code: "accountSaved"; ok: true; email: string }
+  | { code: "accountSkippedTest"; ok: true }
+  | { code: "signinSent"; ok: boolean; email: string }
+  | { code: "signinSkippedTest"; ok: true }
+  | { code: "letterSent"; ok: true; email: string }
+  | { code: "letterFailed"; ok: false; email: string }
+  | { code: "copySent"; ok: true; email: string }
+  | { code: "copyFailed"; ok: false; email: string }
+  | { code: "copySkippedSame"; ok: true }
+  | { code: "copySkippedTest"; ok: true };
 
 const ItemInput = z.object({
   kind: z.enum(["piece", "break"]),
@@ -129,6 +148,14 @@ export const sendInvite = createServerFn({ method: "POST" })
     const redirectTo = `${originOf(data.origin)}/auth`;
     const uniqueRoles = [...new Set(data.roles)];
     const primary = uniqueRoles.includes("performer") ? "performer" : uniqueRoles[0]!;
+    const testMode = Boolean(data.testMode);
+    const letterOnly = Boolean(data.letterOnly);
+    const steps: InviteStep[] = [];
+    const admin = await adminEmail(context.userId, context.claims);
+
+    if (testMode && admin) {
+      steps.push({ code: "testMode", ok: true, admin, invitee: data.email });
+    }
 
     const { error: inviteRowError } = await supabaseAdmin.from("invites").upsert({ email: data.email, role: primary });
     if (inviteRowError) throw new Error(inviteRowError.message);
@@ -137,27 +164,51 @@ export const sendInvite = createServerFn({ method: "POST" })
     let created = false;
     let emailed = false;
 
-    const invited = await supabaseAdmin.auth.admin.inviteUserByEmail(data.email, {
-      data: { full_name: data.name },
-      redirectTo,
-    });
-    if (!invited.error && invited.data.user) {
-      userId = invited.data.user.id;
-      created = true;
-      emailed = true;
-    } else {
+    if (testMode) {
+      steps.push({ code: "accountSkippedTest", ok: true });
+      steps.push({ code: "signinSkippedTest", ok: true });
+    } else if (letterOnly) {
       const { data: profile } = await supabaseAdmin.from("profiles").select("id").ilike("email", data.email).maybeSingle();
       if (profile) {
         userId = profile.id;
-        const otp = await supabaseAdmin.auth.signInWithOtp({
-          email: data.email,
-          options: { emailRedirectTo: redirectTo },
-        });
-        emailed = !otp.error;
+        steps.push({ code: "accountUpdated", ok: true, email: data.email });
+      }
+      const otp = await supabaseAdmin.auth.signInWithOtp({
+        email: data.email,
+        options: { emailRedirectTo: redirectTo },
+      });
+      emailed = !otp.error;
+      steps.push({ code: "signinSent", ok: emailed, email: data.email });
+    } else {
+      const invited = await supabaseAdmin.auth.admin.inviteUserByEmail(data.email, {
+        data: { full_name: data.name },
+        redirectTo,
+      });
+      if (!invited.error && invited.data.user) {
+        userId = invited.data.user.id;
+        created = true;
+        emailed = true;
+        steps.push({ code: "accountCreated", ok: true, email: data.email });
+        steps.push({ code: "signinSent", ok: true, email: data.email });
+      } else {
+        const { data: profile } = await supabaseAdmin.from("profiles").select("id").ilike("email", data.email).maybeSingle();
+        if (profile) {
+          userId = profile.id;
+          const otp = await supabaseAdmin.auth.signInWithOtp({
+            email: data.email,
+            options: { emailRedirectTo: redirectTo },
+          });
+          emailed = !otp.error;
+          steps.push({ code: "accountUpdated", ok: true, email: data.email });
+          steps.push({ code: "signinSent", ok: emailed, email: data.email });
+        } else {
+          steps.push({ code: "accountSaved", ok: true, email: data.email });
+          steps.push({ code: "signinSent", ok: false, email: data.email });
+        }
       }
     }
 
-    if (userId) {
+    if (userId && !testMode) {
       await rememberRoles(userId, uniqueRoles, data.name);
       await grantRoles(userId, uniqueRoles);
       await supabaseAdmin.from("profiles").upsert({
@@ -167,7 +218,15 @@ export const sendInvite = createServerFn({ method: "POST" })
       });
     }
 
-    const status = !userId ? "saved" : emailed ? (created ? "invited" : "updated") : "saved";
+    const status = testMode
+      ? ("saved" as const)
+      : !userId
+        ? ("saved" as const)
+        : emailed
+          ? created
+            ? ("invited" as const)
+            : ("updated" as const)
+          : ("saved" as const);
     const letter = inviteLetter({
       name: data.name,
       email: data.email,
@@ -175,14 +234,16 @@ export const sendInvite = createServerFn({ method: "POST" })
       landingUrl: landingPageUrl(originOf(data.origin)),
       language: data.language,
     });
-    const copied = await sendInvitationCopy({
+    const delivery = await sendInvitationLetters({
       to: data.email,
-      cc: await adminEmail(context.userId, context.claims),
+      copyTo: admin,
       subject: letter.subject,
       text: letter.text,
       html: letter.html,
+      language: data.language,
+      testMode,
     });
-    return { status, copied } as const;
+    return { status, steps: [...steps, ...delivery.steps], ...delivery } as const;
   });
 
 async function adminEmail(userId: string, claims: { email?: unknown }): Promise<string | null> {
@@ -194,40 +255,114 @@ async function adminEmail(userId: string, claims: { email?: unknown }): Promise<
   return email.includes("@") ? email : null;
 }
 
-async function sendInvitationCopy(input: {
+async function sendInvitationLetters(input: {
   to: string;
-  cc: string | null;
+  copyTo: string | null;
   subject: string;
   text: string;
   html: string;
-}): Promise<boolean> {
+  language: "en" | "he";
+  testMode: boolean;
+}): Promise<{
+  letterSent: boolean;
+  copySent: boolean;
+  copyTo: string | null;
+  letterTo: string | null;
+  from: string | null;
+  steps: InviteStep[];
+}> {
   const key = process.env["LOVABLE_API_KEY"];
-  const from = process.env["LOVABLE_EMAIL_FROM"]?.trim();
+  const from = process.env["LOVABLE_EMAIL_FROM"]?.trim() || null;
   const domain = process.env["LOVABLE_SENDER_DOMAIN"]?.trim() || from?.match(/@([^@>\s]+)/)?.[1];
-  if (!key || !from || !domain) return false;
+  const steps: InviteStep[] = [];
+  const copyTo = input.copyTo && input.copyTo !== input.to ? input.copyTo : null;
+
+  if (from) steps.push({ code: "sender", ok: true, from });
+  if (!key || !from || !domain) {
+    steps.push({ code: "emailConfigMissing", ok: false });
+    return { letterSent: false, copySent: false, copyTo, letterTo: null, from, steps };
+  }
+
+  const { sendLovableEmail } = await import("@lovable.dev/email-js");
+  const base = {
+    from,
+    sender_domain: domain,
+    html: input.html,
+    text: input.text,
+    purpose: "transactional" as const,
+  };
+
+  if (input.testMode) {
+    if (!input.copyTo) {
+      steps.push({ code: "letterFailed", ok: false, email: input.to });
+      return { letterSent: false, copySent: false, copyTo: null, letterTo: null, from, steps };
+    }
+    const prefix = input.language === "he" ? "ניסוי: " : "TEST: ";
+    try {
+      await sendLovableEmail(
+        {
+          ...base,
+          to: input.copyTo,
+          subject: `${prefix}${input.subject}`,
+          label: "invite-test",
+          idempotency_key: `invite-test-${input.copyTo}-${crypto.randomUUID()}`,
+        },
+        { apiKey: key },
+      );
+      steps.push({ code: "letterSent", ok: true, email: input.copyTo });
+      steps.push({ code: "copySkippedTest", ok: true });
+      return { letterSent: true, copySent: false, copyTo: input.copyTo, letterTo: input.copyTo, from, steps };
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "Invitation test letter failed");
+      steps.push({ code: "letterFailed", ok: false, email: input.copyTo });
+      return { letterSent: false, copySent: false, copyTo: input.copyTo, letterTo: null, from, steps };
+    }
+  }
+
+  let letterSent = false;
+  let copySent = false;
   try {
-    const { sendLovableEmail } = await import("@lovable.dev/email-js");
-    const cc = input.cc && input.cc !== input.to ? [input.cc] : undefined;
     await sendLovableEmail(
       {
+        ...base,
         to: input.to,
-        ...(cc ? { cc } : {}),
-        from,
-        sender_domain: domain,
         subject: input.subject,
-        html: input.html,
-        text: input.text,
-        purpose: "transactional",
         label: "invite",
         idempotency_key: `invite-${input.to}-${crypto.randomUUID()}`,
       },
       { apiKey: key },
     );
-    return Boolean(cc);
+    letterSent = true;
+    steps.push({ code: "letterSent", ok: true, email: input.to });
   } catch (error) {
-    console.error(error instanceof Error ? error.message : "Invitation copy failed");
-    return false;
+    console.error(error instanceof Error ? error.message : "Invitation letter failed");
+    steps.push({ code: "letterFailed", ok: false, email: input.to });
   }
+
+  if (!copyTo) {
+    if (input.copyTo && input.copyTo === input.to) steps.push({ code: "copySkippedSame", ok: true });
+  } else {
+    try {
+      const prefix = input.language === "he" ? "עותק: " : "Copy: ";
+      await sendLovableEmail(
+        {
+          ...base,
+          to: copyTo,
+          subject: `${prefix}${input.subject}`,
+          label: "invite-copy",
+          idempotency_key: `invite-copy-${copyTo}-${crypto.randomUUID()}`,
+        },
+        { apiKey: key },
+      );
+      copySent = true;
+      steps.push({ code: "copySent", ok: true, email: copyTo });
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "Invitation copy failed");
+      steps.push({ code: "copyFailed", ok: false, email: copyTo });
+    }
+  }
+
+  return { letterSent, copySent, copyTo, letterTo: letterSent ? input.to : null, from, steps };
 }
 
 export const setPersonRole = createServerFn({ method: "POST" })
