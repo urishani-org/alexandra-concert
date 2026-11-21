@@ -33,7 +33,8 @@ export type InviteStep =
   | { code: "copySkippedSame"; ok: true }
   | { code: "copySkippedTest"; ok: true }
   | { code: "mailtoOpened"; ok: true; email: string; cc?: string }
-  | { code: "mailtoFailed"; ok: false; email: string };
+  | { code: "mailtoFailed"; ok: false; email: string }
+  | { code: "letterTabOpened"; ok: true };
 
 const ItemInput = z.object({
   kind: z.enum(["piece", "break"]),

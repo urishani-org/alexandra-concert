@@ -15,6 +15,7 @@ import {
   inviteLetter,
   inviteMailto,
   landingPageUrl,
+  openInviteLetterHtmlTab,
   openMailtoInNewTab,
   resolveConcertInviter,
   type ConcertInviter,
@@ -85,6 +86,8 @@ function describeStep(step: InviteStep, t: (key: MessageKey) => string): string 
         : fill(t("inviteStepMailtoOpened"), { email: step.email });
     case "mailtoFailed":
       return fill(t("inviteStepMailtoFailed"), { email: step.email });
+    case "letterTabOpened":
+      return t("inviteStepLetterTabOpened");
   }
 }
 
@@ -223,14 +226,28 @@ function AdminPage() {
     const prefix = testMode ? (letterLang === "he" ? "ניסוי: " : "TEST: ") : "";
     const to = testMode ? adminAddress : address;
     const cc = testMode || !adminAddress || adminAddress === address ? null : adminAddress;
+    const subject = `${prefix}${letter.subject}`;
     try {
       const href = inviteMailto({
         to,
         cc,
-        subject: `${prefix}${letter.subject}`,
+        subject,
         body: letter.text,
         rtl: letterLang === "he",
       });
+      // Mail apps often force LTR on mailto bodies; Hebrew opens as a real RTL HTML tab first.
+      if (letterLang === "he") {
+        if (!openInviteLetterHtmlTab({
+          subject,
+          html: letter.html,
+          mailtoHref: href,
+          rtl: true,
+          openMailLabel: t("inviteOpenMail"),
+        })) {
+          return { code: "mailtoFailed", ok: false, email: to };
+        }
+        return { code: "letterTabOpened", ok: true };
+      }
       if (!openMailtoInNewTab(href)) {
         return { code: "mailtoFailed", ok: false, email: to };
       }

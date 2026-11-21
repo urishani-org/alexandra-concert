@@ -73,20 +73,25 @@ export function inviteLetter(input: {
     inviterPhone: input.inviter.phone ? `\n${input.inviter.phone.trim()}` : "",
   };
   const subject = fill(messages.inviteSubject, values);
-  const text = fill(messages.inviteBody, values);
-  const escaped = escapeHtml(text);
+  const body = fill(messages.inviteBody, values);
+  const rtl = input.language === "he";
+  const rtlNote = rtl ? messages.inviteRtlNote : "";
+  const text = rtlNote ? `${rtlNote}\n\n${body}` : body;
+  const escaped = escapeHtml(body);
   const escapedUrl = escapeHtml(input.landingUrl);
   const linked = escaped.replace(
     escapedUrl,
-    `<a href="${escapedUrl}" dir="ltr">${escapedUrl}</a>`,
+    `<a href="${escapedUrl}" dir="ltr" style="unicode-bidi:isolate">${escapedUrl}</a>`,
   );
-  const rtl = input.language === "he";
   const dir = rtl ? "rtl" : "ltr";
   const lang = rtl ? "he" : "en";
+  const noteHtml = rtlNote
+    ? `<p lang="${lang}" dir="${dir}" style="direction:${dir};text-align:${rtl ? "right" : "left"};font-weight:600;margin:0 0 1rem">${escapeHtml(rtlNote)}</p>`
+    : "";
   return {
     subject,
     text,
-    html: `<div lang="${lang}" dir="${dir}" style="direction:${dir};text-align:${rtl ? "right" : "left"};unicode-bidi:embed">${linked.replace(/\n/g, "<br>")}</div>`,
+    html: `${noteHtml}<div lang="${lang}" dir="${dir}" style="direction:${dir};text-align:${rtl ? "right" : "left"};unicode-bidi:embed">${linked.replace(/\n/g, "<br>")}</div>`,
   };
 }
 
@@ -122,6 +127,63 @@ export function openMailtoInNewTab(href: string): boolean {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
+  return true;
+}
+
+/** Open the letter in a new browser tab with real HTML direction (needed for Hebrew RTL). */
+export function openInviteLetterHtmlTab(input: {
+  subject: string;
+  html: string;
+  mailtoHref: string;
+  rtl: boolean;
+  openMailLabel: string;
+}): boolean {
+  if (typeof window === "undefined" || typeof document === "undefined") return false;
+  const dir = input.rtl ? "rtl" : "ltr";
+  const lang = input.rtl ? "he" : "en";
+  const align = input.rtl ? "right" : "left";
+  const doc = `<!DOCTYPE html>
+<html lang="${lang}" dir="${dir}">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(input.subject)}</title>
+  <style>
+    body {
+      margin: 2rem auto;
+      max-width: 42rem;
+      padding: 0 1rem;
+      font-family: "Frank Ruhl Libre", "Segoe UI", Arial, sans-serif;
+      line-height: 1.6;
+      direction: ${dir};
+      text-align: ${align};
+      unicode-bidi: embed;
+    }
+    h1 { font-size: 1.35rem; margin-bottom: 1rem; }
+    a.mail {
+      display: inline-block;
+      margin-top: 1.5rem;
+      padding: 0.65rem 1rem;
+      border-radius: 0.5rem;
+      background: #1c1917;
+      color: #fff;
+      text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <h1>${escapeHtml(input.subject)}</h1>
+  ${input.html}
+  <p><a class="mail" href="${escapeHtml(input.mailtoHref)}">${escapeHtml(input.openMailLabel)}</a></p>
+</body>
+</html>`;
+  const url = URL.createObjectURL(new Blob([doc], { type: "text/html;charset=utf-8" }));
+  const opened = window.open(url, "_blank", "noopener,noreferrer");
+  if (!opened) {
+    URL.revokeObjectURL(url);
+    return false;
+  }
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   return true;
 }
 

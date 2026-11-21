@@ -38,7 +38,7 @@ describe("invite letter", () => {
     expect(letter.text).toContain("uri.shani@gmail.com");
     expect(letter.text).toContain("+972 54 697 6282");
     expect(letter.html).toContain(`dir="ltr"`);
-    expect(letter.html).toContain(`<a href="${landingUrl}" dir="ltr">${landingUrl}</a>`);
+    expect(letter.html).toContain(`<a href="${landingUrl}" dir="ltr" style="unicode-bidi:isolate">${landingUrl}</a>`);
     expect(letter.html).toContain("Noa &lt;script&gt;");
     expect(letter.html).not.toContain("<script>");
   });
@@ -58,6 +58,7 @@ describe("invite letter", () => {
     expect(letter.text).toContain("הזמנה להשתתף בהכנת ניהול וביצוע הקונצרט המתוכנן לזכרה של אלכסנדרה.");
     expect(letter.text).toContain("ההרשאות שלך: מנהל תוכנית.");
     expect(letter.text).toContain(landingUrl);
+    expect(letter.text).toContain("טקסט בעברית — לקרוא מימין לשמאל (RTL).");
     expect(letter.text).toContain("יש להיכנס עם כתובת הדואר שלך (noa@example.com), ואז להיכנס לאזור התוכנית.");
     expect(letter.text).toContain("הוזמנת על ידי Uri Shani");
     expect(letter.text).toContain("uri.shani@gmail.com");
@@ -65,6 +66,7 @@ describe("invite letter", () => {
     expect(letter.html).toContain(`dir="rtl"`);
     expect(letter.html).toContain(`lang="he"`);
     expect(letter.html).toContain("text-align:right");
+    expect(letter.html).toContain("טקסט בעברית — לקרוא מימין לשמאל (RTL).");
   });
 
   it("builds a mailto link with subject, body, and optional cc", () => {
