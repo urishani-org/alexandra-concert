@@ -12,6 +12,8 @@ import { discardInvite, sendInvite, setPersonRole, type InviteStep } from "@/lib
 import { must, useInvalidate, useProfiles, useRoles, type AppRole } from "@/lib/data";
 import { useI18n } from "@/lib/i18n";
 import {
+  copyInviteHtml,
+  gmailComposeUrl,
   inviteLetter,
   inviteMailto,
   landingPageUrl,
@@ -122,29 +124,28 @@ function InvitationPreview({
 }) {
   const landingUrl = landingPageUrl(window.location.origin);
   const letter = inviteLetter({ name, email, roles, landingUrl, language, inviter });
-  const splitAt = letter.text.indexOf(landingUrl);
-  const before = splitAt >= 0 ? letter.text.slice(0, splitAt) : letter.text;
-  const after = splitAt >= 0 ? letter.text.slice(splitAt + landingUrl.length) : "";
+  const rtl = language === "he";
   const deliverTo = testMode ? adminEmail || "—" : email;
   const copyLine = testMode ? null : adminEmail || "—";
   return (
-    <div className="rounded-xl border bg-background p-4" dir={language === "he" ? "rtl" : "ltr"}>
+    <div
+      className="rounded-xl border bg-background p-4"
+      dir={rtl ? "rtl" : "ltr"}
+      style={{ direction: rtl ? "rtl" : "ltr", textAlign: rtl ? "right" : "left" }}
+    >
       <p className="text-sm text-muted-foreground">{previewLabel}</p>
-      <p className="mt-1 text-xs text-muted-foreground" dir="ltr">
+      <p className="mt-1 text-xs text-muted-foreground" dir="ltr" style={{ textAlign: "left" }}>
         {testMode
           ? `mailto → ${deliverTo}`
           : `mailto → ${deliverTo}${copyLine ? ` · cc → ${copyLine}` : ""}`}
       </p>
       <p className="mt-3 text-sm font-medium">{letter.subject}</p>
-      <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
-        {before}
-        {splitAt >= 0 && (
-          <a className="underline" dir="ltr" href={landingUrl}>
-            {landingUrl}
-          </a>
-        )}
-        {after}
-      </p>
+      <div
+        className="mt-2 text-sm leading-relaxed [&_a]:underline"
+        dir={rtl ? "rtl" : "ltr"}
+        style={{ direction: rtl ? "rtl" : "ltr", textAlign: rtl ? "right" : "left", unicodeBidi: "embed" }}
+        dangerouslySetInnerHTML={{ __html: letter.html }}
+      />
       <div className="mt-4 flex gap-2">
         <Button type="button" variant="ghost" onClick={onCancel} disabled={sending}>
           {cancelLabel}
@@ -211,7 +212,7 @@ function AdminPage() {
     setReport(null);
   }
 
-  function openInviteMailto(address: string, person: string): InviteStep {
+  async function openInviteMailto(address: string, person: string): Promise<InviteStep> {
     if (testMode && !adminAddress) {
       return { code: "mailtoFailed", ok: false, email: address };
     }
@@ -228,26 +229,23 @@ function AdminPage() {
     const cc = testMode || !adminAddress || adminAddress === address ? null : adminAddress;
     const subject = `${prefix}${letter.subject}`;
     try {
-      const href = inviteMailto({
-        to,
-        cc,
-        subject,
-        body: letter.text,
-        rtl: letterLang === "he",
-      });
-      // Mail apps often force LTR on mailto bodies; Hebrew opens as a real RTL HTML tab first.
+      // Never put Hebrew into mailto/Gmail body fields — those open as LTR.
+      // Copy RTL HTML, show an RTL preview, and open an empty Gmail compose for paste.
       if (letterLang === "he") {
-        if (!openInviteLetterHtmlTab({
+        const gmailHref = gmailComposeUrl({ to, cc, subject });
+        await copyInviteHtml(letter.html, letter.text);
+        toast.message(t("inviteCopiedGmail"));
+        openInviteLetterHtmlTab({
           subject,
           html: letter.html,
-          mailtoHref: href,
-          rtl: true,
-          openMailLabel: t("inviteOpenMail"),
-        })) {
-          return { code: "mailtoFailed", ok: false, email: to };
-        }
+          gmailHref,
+          openGmailLabel: t("inviteOpenGmail"),
+          pasteHint: t("invitePasteHint"),
+        });
+        window.open(gmailHref, "_blank", "noopener,noreferrer");
         return { code: "letterTabOpened", ok: true };
       }
+      const href = inviteMailto({ to, cc, subject, body: letter.text });
       if (!openMailtoInNewTab(href)) {
         return { code: "mailtoFailed", ok: false, email: to };
       }
@@ -278,7 +276,7 @@ function AdminPage() {
         },
       });
       const key = result.status === "invited" ? "invited" : result.status === "updated" ? "inviteUpdated" : "inviteNoEmail";
-      const mailStep = openInviteMailto(address, person);
+      const mailStep = await openInviteMailto(address, person);
       setReport([...result.steps, mailStep]);
       toast.success(fill(t(key), { email: address }));
       if (!testMode) {

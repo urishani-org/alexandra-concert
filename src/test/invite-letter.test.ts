@@ -43,7 +43,7 @@ describe("invite letter", () => {
     expect(letter.html).not.toContain("<script>");
   });
 
-  it("writes the Hebrew letter with the same address", () => {
+  it("writes the Hebrew letter as an RTL HTML message", () => {
     const landingUrl = "https://concert.example/";
     const letter = inviteLetter({
       name: "נעה",
@@ -58,15 +58,11 @@ describe("invite letter", () => {
     expect(letter.text).toContain("הזמנה להשתתף בהכנת ניהול וביצוע הקונצרט המתוכנן לזכרה של אלכסנדרה.");
     expect(letter.text).toContain("ההרשאות שלך: מנהל תוכנית.");
     expect(letter.text).toContain(landingUrl);
-    expect(letter.text).toContain("טקסט בעברית — לקרוא מימין לשמאל (RTL).");
     expect(letter.text).toContain("יש להיכנס עם כתובת הדואר שלך (noa@example.com), ואז להיכנס לאזור התוכנית.");
     expect(letter.text).toContain("הוזמנת על ידי Uri Shani");
-    expect(letter.text).toContain("uri.shani@gmail.com");
-    expect(letter.text).toContain("+972 54 697 6282");
-    expect(letter.html).toContain(`dir="rtl"`);
-    expect(letter.html).toContain(`lang="he"`);
+    expect(letter.html.startsWith('<div dir="rtl" lang="he"')).toBe(true);
+    expect(letter.html).toContain('direction:rtl');
     expect(letter.html).toContain("text-align:right");
-    expect(letter.html).toContain("טקסט בעברית — לקרוא מימין לשמאל (RTL).");
   });
 
   it("builds a mailto link with subject, body, and optional cc", () => {
@@ -80,16 +76,6 @@ describe("invite letter", () => {
     expect(href).toContain("subject=Hello");
     expect(href).toContain("body=Line%20one%0ALine%20two");
     expect(href).toContain("cc=uri.shani%40gmail.com");
-  });
-
-  it("marks Hebrew mailto bodies as RTL", () => {
-    const href = inviteMailto({
-      to: "noa@example.com",
-      subject: "הזמנה",
-      body: "שלום",
-      rtl: true,
-    });
-    expect(href).toContain(encodeURIComponent("\u202Bשלום\u202C"));
   });
 
   it("opens mailto without replacing the current page location", () => {

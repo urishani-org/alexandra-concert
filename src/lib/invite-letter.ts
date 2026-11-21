@@ -73,11 +73,9 @@ export function inviteLetter(input: {
     inviterPhone: input.inviter.phone ? `\n${input.inviter.phone.trim()}` : "",
   };
   const subject = fill(messages.inviteSubject, values);
-  const body = fill(messages.inviteBody, values);
+  const text = fill(messages.inviteBody, values);
   const rtl = input.language === "he";
-  const rtlNote = rtl ? messages.inviteRtlNote : "";
-  const text = rtlNote ? `${rtlNote}\n\n${body}` : body;
-  const escaped = escapeHtml(body);
+  const escaped = escapeHtml(text);
   const escapedUrl = escapeHtml(input.landingUrl);
   const linked = escaped.replace(
     escapedUrl,
@@ -85,13 +83,12 @@ export function inviteLetter(input: {
   );
   const dir = rtl ? "rtl" : "ltr";
   const lang = rtl ? "he" : "en";
-  const noteHtml = rtlNote
-    ? `<p lang="${lang}" dir="${dir}" style="direction:${dir};text-align:${rtl ? "right" : "left"};font-weight:600;margin:0 0 1rem">${escapeHtml(rtlNote)}</p>`
-    : "";
+  const align = rtl ? "right" : "left";
+  // Outer + inner dir so Gmail paste and browser preview both stay RTL for Hebrew.
   return {
     subject,
     text,
-    html: `${noteHtml}<div lang="${lang}" dir="${dir}" style="direction:${dir};text-align:${rtl ? "right" : "left"};unicode-bidi:embed">${linked.replace(/\n/g, "<br>")}</div>`,
+    html: `<div dir="${dir}" lang="${lang}" style="direction:${dir};text-align:${align}"><div dir="${dir}" style="direction:${dir};text-align:${align};unicode-bidi:embed">${linked.replace(/\n/g, "<br>")}</div></div>`,
   };
 }
 
@@ -101,19 +98,34 @@ export function inviteMailto(input: {
   cc?: string | null;
   subject: string;
   body: string;
-  rtl?: boolean;
 }): string {
-  // RLE…PDF keeps Hebrew plain-text bodies right-to-left in many mail apps.
-  const body = input.rtl ? `\u202B${input.body}\u202C` : input.body;
   const parts = [
     `subject=${encodeURIComponent(input.subject)}`,
-    `body=${encodeURIComponent(body)}`,
+    `body=${encodeURIComponent(input.body)}`,
   ];
   const cc = input.cc?.trim();
   if (cc && cc.toLowerCase() !== input.to.trim().toLowerCase()) {
     parts.push(`cc=${encodeURIComponent(cc)}`);
   }
   return `mailto:${encodeURIComponent(input.to.trim())}?${parts.join("&")}`;
+}
+
+/** Gmail compose with no body — body must be pasted as RTL HTML. */
+export function gmailComposeUrl(input: {
+  to: string;
+  cc?: string | null;
+  subject: string;
+}): string {
+  const url = new URL("https://mail.google.com/mail/");
+  url.searchParams.set("view", "cm");
+  url.searchParams.set("fs", "1");
+  url.searchParams.set("to", input.to.trim());
+  url.searchParams.set("su", input.subject);
+  const cc = input.cc?.trim();
+  if (cc && cc.toLowerCase() !== input.to.trim().toLowerCase()) {
+    url.searchParams.set("cc", cc);
+  }
+  return url.toString();
 }
 
 /** Trigger mailto without navigating away from the current page. */
@@ -130,39 +142,65 @@ export function openMailtoInNewTab(href: string): boolean {
   return true;
 }
 
-/** Open the letter in a new browser tab with real HTML direction (needed for Hebrew RTL). */
+/** Copy an RTL HTML letter so pasting into Gmail keeps right-to-left. */
+export async function copyInviteHtml(html: string, plain: string): Promise<boolean> {
+  if (typeof navigator === "undefined" || !navigator.clipboard) return false;
+  try {
+    if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/html": new Blob([html], { type: "text/html" }),
+          "text/plain": new Blob([plain], { type: "text/plain" }),
+        }),
+      ]);
+      return true;
+    }
+    await navigator.clipboard.writeText(plain);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Open a simple right-to-left email preview page (Hebrew). */
 export function openInviteLetterHtmlTab(input: {
   subject: string;
   html: string;
-  mailtoHref: string;
-  rtl: boolean;
-  openMailLabel: string;
+  gmailHref: string;
+  openGmailLabel: string;
+  pasteHint: string;
 }): boolean {
-  if (typeof window === "undefined" || typeof document === "undefined") return false;
-  const dir = input.rtl ? "rtl" : "ltr";
-  const lang = input.rtl ? "he" : "en";
-  const align = input.rtl ? "right" : "left";
+  if (typeof window === "undefined") return false;
   const doc = `<!DOCTYPE html>
-<html lang="${lang}" dir="${dir}">
+<html lang="he" dir="rtl">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(input.subject)}</title>
   <style>
+    html, body { direction: rtl; text-align: right; }
     body {
       margin: 2rem auto;
       max-width: 42rem;
-      padding: 0 1rem;
+      padding: 0 1rem 3rem;
       font-family: "Frank Ruhl Libre", "Segoe UI", Arial, sans-serif;
       line-height: 1.6;
-      direction: ${dir};
-      text-align: ${align};
-      unicode-bidi: embed;
+      color: #1c1917;
+      background: #f5f5f4;
     }
-    h1 { font-size: 1.35rem; margin-bottom: 1rem; }
+    .preview {
+      background: #fff;
+      border: 1px solid #d6d3d1;
+      border-radius: 0.75rem;
+      padding: 1.25rem 1.5rem;
+      direction: rtl;
+      text-align: right;
+    }
+    h1 { font-size: 1.35rem; margin: 0 0 1rem; }
+    .hint { margin-top: 1rem; color: #57534e; }
     a.mail {
       display: inline-block;
-      margin-top: 1.5rem;
+      margin-top: 1rem;
       padding: 0.65rem 1rem;
       border-radius: 0.5rem;
       background: #1c1917;
@@ -171,10 +209,13 @@ export function openInviteLetterHtmlTab(input: {
     }
   </style>
 </head>
-<body>
-  <h1>${escapeHtml(input.subject)}</h1>
-  ${input.html}
-  <p><a class="mail" href="${escapeHtml(input.mailtoHref)}">${escapeHtml(input.openMailLabel)}</a></p>
+<body dir="rtl">
+  <div class="preview" dir="rtl" lang="he">
+    <h1>${escapeHtml(input.subject)}</h1>
+    ${input.html}
+  </div>
+  <p class="hint">${escapeHtml(input.pasteHint)}</p>
+  <p><a class="mail" href="${escapeHtml(input.gmailHref)}" target="_blank" rel="noopener noreferrer">${escapeHtml(input.openGmailLabel)}</a></p>
 </body>
 </html>`;
   const url = URL.createObjectURL(new Blob([doc], { type: "text/html;charset=utf-8" }));
@@ -183,7 +224,7 @@ export function openInviteLetterHtmlTab(input: {
     URL.revokeObjectURL(url);
     return false;
   }
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
   return true;
 }
 
