@@ -455,7 +455,7 @@ export const he: Record<MessageKey, string> = {
   inviteStepCopySkippedSame: "עותק למנהל דולג כי זו אותה כתובת.",
   inviteStepCopySkippedTest: "עותק נפרד דולג (מצב ניסוי כבר שולח רק אליכם).",
   inviteSubject: "הזמנה לקונצרט לזכרה של אלכסנדרה",
-  inviteBody: "שלום {name},\n\nהזמנה להשתתף בהכנת ניהול וביצוע הקונצרט המתוכנן לזכרה של אלכסנדרה.\nההרשאות שלך: {roles}.\n\nדף הנחיתה:\n{url}\n\nיש להיכנס עם כתובת הדואר שלך ({email}), ואז להיכנס לאזור התוכנית.\n\nהוזמנת על ידי {inviter}\n{inviterEmail}{inviterPhone}",
+  inviteBody: "שלום {name},\n\nזוהי הזמנה להשתתף בהכנת ניהול וביצוע הקונצרט המתוכנן לזכרה של אלכסנדרה.\nההרשאות שלך: {roles}.\n\nדף הנחיתה:\n{url}\n\nיש להיכנס עם כתובת הדואר שלך ({email}), ואז להיכנס לאזור התוכנית.\n\nהוזמנת על ידי {inviter}\n{inviterEmail}{inviterPhone}",
   pending: "ממתינים לכניסה",
   signedIn: "מי שכבר נכנסו",
   onlyAdmin: "רק המנהל הראשי מנהל את האנשים.",

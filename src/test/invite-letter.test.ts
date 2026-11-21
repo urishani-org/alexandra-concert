@@ -56,7 +56,7 @@ describe("invite letter", () => {
     });
     expect(letter.subject).toContain("הזמנה");
     expect(letter.text).toContain("שלום נעה,");
-    expect(letter.text).toContain("הזמנה להשתתף בהכנת ניהול וביצוע הקונצרט המתוכנן לזכרה של אלכסנדרה.");
+    expect(letter.text).toContain("זוהי הזמנה להשתתף בהכנת ניהול וביצוע הקונצרט המתוכנן לזכרה של אלכסנדרה.");
     expect(letter.text).toContain("ההרשאות שלך: מנהל תוכנית.");
     expect(letter.text).toContain(landingUrl);
     expect(letter.text).toContain("יש להיכנס עם כתובת הדואר שלך (noa@example.com), ואז להיכנס לאזור התוכנית.");
