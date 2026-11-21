@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { discardInvite, sendInvite, setPersonRole, type InviteStep } from "@/lib/concert.functions";
 import { must, useInvalidate, useProfiles, useRoles, type AppRole } from "@/lib/data";
 import { useI18n } from "@/lib/i18n";
-import { inviteLetter, landingPageUrl } from "@/lib/invite-letter";
+import { inviteLetter, inviteMailto, landingPageUrl } from "@/lib/invite-letter";
 import { fill, type Lang, type MessageKey } from "@/lib/messages";
 import { ASSIGNABLE_ROLES, isAssignableRole, type AssignableRole } from "@/lib/roles";
 import { cn } from "@/lib/utils";
@@ -72,6 +72,12 @@ function describeStep(step: InviteStep, t: (key: MessageKey) => string): string 
       return t("inviteStepCopySkippedSame");
     case "copySkippedTest":
       return t("inviteStepCopySkippedTest");
+    case "mailtoOpened":
+      return step.cc
+        ? fill(t("inviteStepMailtoOpenedCc"), { email: step.email, cc: step.cc })
+        : fill(t("inviteStepMailtoOpened"), { email: step.email });
+    case "mailtoFailed":
+      return fill(t("inviteStepMailtoFailed"), { email: step.email });
   }
 }
 
@@ -113,7 +119,9 @@ function InvitationPreview({
     <div className="rounded-xl border bg-background p-4" dir={language === "he" ? "rtl" : "ltr"}>
       <p className="text-sm text-muted-foreground">{previewLabel}</p>
       <p className="mt-1 text-xs text-muted-foreground" dir="ltr">
-        {testMode ? `TEST → ${deliverTo}` : `${deliverTo}${copyLine ? ` · copy → ${copyLine}` : ""}`}
+        {testMode
+          ? `mailto → ${deliverTo}`
+          : `mailto → ${deliverTo}${copyLine ? ` · cc → ${copyLine}` : ""}`}
       </p>
       <p className="mt-3 text-sm font-medium">{letter.subject}</p>
       <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
@@ -190,6 +198,36 @@ function AdminPage() {
     setReport(null);
   }
 
+  function openInviteMailto(address: string, person: string): InviteStep {
+    if (testMode && !adminAddress) {
+      return { code: "mailtoFailed", ok: false, email: address };
+    }
+    const letter = inviteLetter({
+      name: person,
+      email: address,
+      roles: picked,
+      landingUrl: landingPageUrl(window.location.origin),
+      language: letterLang,
+    });
+    const prefix = testMode ? (letterLang === "he" ? "ניסוי: " : "TEST: ") : "";
+    const to = testMode ? adminAddress : address;
+    const cc = testMode || !adminAddress || adminAddress === address ? null : adminAddress;
+    try {
+      const href = inviteMailto({
+        to,
+        cc,
+        subject: `${prefix}${letter.subject}`,
+        body: letter.text,
+      });
+      window.location.href = href;
+      return cc
+        ? { code: "mailtoOpened", ok: true, email: to, cc }
+        : { code: "mailtoOpened", ok: true, email: to };
+    } catch {
+      return { code: "mailtoFailed", ok: false, email: to };
+    }
+  }
+
   async function invite() {
     const ready = formReady();
     if (!ready) return;
@@ -205,10 +243,12 @@ function AdminPage() {
           language: letterLang,
           testMode,
           letterOnly,
+          useMailto: true,
         },
       });
       const key = result.status === "invited" ? "invited" : result.status === "updated" ? "inviteUpdated" : "inviteNoEmail";
-      setReport(result.steps);
+      const mailStep = openInviteMailto(address, person);
+      setReport([...result.steps, mailStep]);
       toast.success(fill(t(key), { email: address }));
       if (!testMode) {
         setEmail("");

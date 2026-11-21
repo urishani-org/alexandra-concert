@@ -12,6 +12,8 @@ const InviteInput = z.object({
   language: z.enum(["en", "he"]),
   testMode: z.boolean().optional(),
   letterOnly: z.boolean().optional(),
+  /** When true, the browser opens a mailto: draft; the server skips Lovable Email. */
+  useMailto: z.boolean().optional(),
 });
 
 export type InviteStep =
@@ -29,7 +31,9 @@ export type InviteStep =
   | { code: "copySent"; ok: true; email: string }
   | { code: "copyFailed"; ok: false; email: string }
   | { code: "copySkippedSame"; ok: true }
-  | { code: "copySkippedTest"; ok: true };
+  | { code: "copySkippedTest"; ok: true }
+  | { code: "mailtoOpened"; ok: true; email: string; cc?: string }
+  | { code: "mailtoFailed"; ok: false; email: string };
 
 const ItemInput = z.object({
   kind: z.enum(["piece", "break"]),
@@ -227,6 +231,19 @@ export const sendInvite = createServerFn({ method: "POST" })
             ? ("invited" as const)
             : ("updated" as const)
           : ("saved" as const);
+    if (data.useMailto) {
+      return {
+        status,
+        steps,
+        letterSent: false,
+        copySent: false,
+        copyTo: admin,
+        letterTo: null,
+        from: null,
+        useMailto: true as const,
+      };
+    }
+
     const letter = inviteLetter({
       name: data.name,
       email: data.email,
@@ -243,7 +260,7 @@ export const sendInvite = createServerFn({ method: "POST" })
       language: data.language,
       testMode,
     });
-    return { status, steps: [...steps, ...delivery.steps], ...delivery } as const;
+    return { status, steps: [...steps, ...delivery.steps], ...delivery, useMailto: false as const };
   });
 
 async function adminEmail(userId: string, claims: { email?: unknown }): Promise<string | null> {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inviteLetter, landingPageUrl } from "@/lib/invite-letter";
+import { inviteLetter, inviteMailto, landingPageUrl } from "@/lib/invite-letter";
 
 describe("invite letter", () => {
   it("keeps the landing page address in the letter the admin reviews", () => {
@@ -47,5 +47,18 @@ describe("invite letter", () => {
     expect(letter.text).toContain("הוזמנתם על ידי אורי שני");
     expect(letter.text).toContain("uri.shani@gmail.com");
     expect(letter.text).toContain("+972 54 697 6282");
+  });
+
+  it("builds a mailto link with subject, body, and optional cc", () => {
+    const href = inviteMailto({
+      to: "noa@example.com",
+      cc: "uri.shani@gmail.com",
+      subject: "Hello",
+      body: "Line one\nLine two",
+    });
+    expect(href.startsWith("mailto:noa%40example.com?")).toBe(true);
+    expect(href).toContain("subject=Hello");
+    expect(href).toContain("body=Line%20one%0ALine%20two");
+    expect(href).toContain("cc=uri.shani%40gmail.com");
   });
 });

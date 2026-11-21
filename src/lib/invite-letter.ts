@@ -43,6 +43,24 @@ export function inviteLetter(input: {
   return { subject, text, html: `<div>${linked.replace(/\n/g, "<br>")}</div>` };
 }
 
+/** Opens the admin's mail app with the invitation letter ready to send. */
+export function inviteMailto(input: {
+  to: string;
+  cc?: string | null;
+  subject: string;
+  body: string;
+}): string {
+  const parts = [
+    `subject=${encodeURIComponent(input.subject)}`,
+    `body=${encodeURIComponent(input.body)}`,
+  ];
+  const cc = input.cc?.trim();
+  if (cc && cc.toLowerCase() !== input.to.trim().toLowerCase()) {
+    parts.push(`cc=${encodeURIComponent(cc)}`);
+  }
+  return `mailto:${encodeURIComponent(input.to.trim())}?${parts.join("&")}`;
+}
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
