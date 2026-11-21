@@ -38,9 +38,14 @@ export function inviteLetter(input: {
   const escapedUrl = escapeHtml(input.landingUrl);
   const linked = escaped.replace(
     escapedUrl,
-    `<a href="${escapedUrl}">${escapedUrl}</a>`,
+    `<a href="${escapedUrl}" dir="ltr">${escapedUrl}</a>`,
   );
-  return { subject, text, html: `<div>${linked.replace(/\n/g, "<br>")}</div>` };
+  const dir = input.language === "he" ? "rtl" : "ltr";
+  return {
+    subject,
+    text,
+    html: `<div dir="${dir}" style="direction:${dir};text-align:${dir === "rtl" ? "right" : "left"}">${linked.replace(/\n/g, "<br>")}</div>`,
+  };
 }
 
 /** Opens the admin's mail app with the invitation letter ready to send. */

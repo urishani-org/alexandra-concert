@@ -19,12 +19,13 @@ describe("invite letter", () => {
     expect(letter.text).toContain("Performer, Announcer");
     expect(letter.text).toContain(landingUrl);
     expect(letter.text).toContain(
-      "Sign in with this email address (noa@example.com) using your own private account.",
+      "This email is intended for one person. Please authenticate with your private email ID (noa@example.com).",
     );
     expect(letter.text).toContain("You were invited by Uri Shani");
     expect(letter.text).toContain("uri.shani@gmail.com");
     expect(letter.text).toContain("+972 54 697 6282");
-    expect(letter.html).toContain(`<a href="${landingUrl}">${landingUrl}</a>`);
+    expect(letter.html).toContain(`dir="ltr"`);
+    expect(letter.html).toContain(`<a href="${landingUrl}" dir="ltr">${landingUrl}</a>`);
     expect(letter.html).toContain("Noa &lt;script&gt;");
     expect(letter.html).not.toContain("<script>");
   });
@@ -43,10 +44,11 @@ describe("invite letter", () => {
     expect(letter.text).toContain("הזמנה להשתתף בהכנת ניהול וביצוע הקונצרט המתוכנן לזכרה של אלכסנדרה.");
     expect(letter.text).toContain("מנהל תוכנית");
     expect(letter.text).toContain(landingUrl);
-    expect(letter.text).toContain("יש להיכנס עם כתובת הדואר הזו (noa@example.com) בחשבון הפרטי שלכם.");
-    expect(letter.text).toContain("הוזמנתם על ידי אורי שני");
+    expect(letter.text).toContain("המייל מיועד לאדם אחד. יש להזדהות עם כתובת הדואר הפרטית שלך (noa@example.com).");
+    expect(letter.text).toContain("הוזמנת על ידי אורי שני");
     expect(letter.text).toContain("uri.shani@gmail.com");
     expect(letter.text).toContain("+972 54 697 6282");
+    expect(letter.html).toContain(`dir="rtl"`);
   });
 
   it("builds a mailto link with subject, body, and optional cc", () => {
