@@ -12,7 +12,6 @@ import { discardInvite, sendInvite, setPersonRole, type InviteStep } from "@/lib
 import { must, useInvalidate, useProfiles, useRoles, type AppRole } from "@/lib/data";
 import { useI18n } from "@/lib/i18n";
 import {
-  copyInviteHtml,
   gmailComposeUrl,
   inviteLetter,
   inviteMailto,
@@ -229,20 +228,18 @@ function AdminPage() {
     const cc = testMode || !adminAddress || adminAddress === address ? null : adminAddress;
     const subject = `${prefix}${letter.subject}`;
     try {
-      // Never put Hebrew into mailto/Gmail body fields — those open as LTR.
-      // Copy RTL HTML, show an RTL preview, and open an empty Gmail compose for paste.
       if (letterLang === "he") {
-        const gmailHref = gmailComposeUrl({ to, cc, subject });
-        await copyInviteHtml(letter.html, letter.text);
-        toast.message(t("inviteCopiedGmail"));
-        openInviteLetterHtmlTab({
+        // Fill Gmail body from the app (no manual paste). RTL preview opens in another tab.
+        const gmailHref = gmailComposeUrl({
+          to,
+          cc,
           subject,
-          html: letter.html,
-          gmailHref,
-          openGmailLabel: t("inviteOpenGmail"),
-          pasteHint: t("invitePasteHint"),
+          body: letter.text,
+          rtl: true,
         });
-        window.open(gmailHref, "_blank", "noopener,noreferrer");
+        openInviteLetterHtmlTab({ subject, html: letter.html });
+        const opened = window.open(gmailHref, "_blank", "noopener,noreferrer");
+        if (!opened) return { code: "mailtoFailed", ok: false, email: to };
         return { code: "letterTabOpened", ok: true };
       }
       const href = inviteMailto({ to, cc, subject, body: letter.text });

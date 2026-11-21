@@ -84,7 +84,7 @@ export function inviteLetter(input: {
   const dir = rtl ? "rtl" : "ltr";
   const lang = rtl ? "he" : "en";
   const align = rtl ? "right" : "left";
-  // Outer + inner dir so Gmail paste and browser preview both stay RTL for Hebrew.
+  // Outer + inner dir so browser preview (and HTML clients) stay RTL for Hebrew.
   return {
     subject,
     text,
@@ -110,11 +110,13 @@ export function inviteMailto(input: {
   return `mailto:${encodeURIComponent(input.to.trim())}?${parts.join("&")}`;
 }
 
-/** Gmail compose with no body — body must be pasted as RTL HTML. */
+/** Gmail compose URL; include body so the app fills the message (no manual paste). */
 export function gmailComposeUrl(input: {
   to: string;
   cc?: string | null;
   subject: string;
+  body?: string;
+  rtl?: boolean;
 }): string {
   const url = new URL("https://mail.google.com/mail/");
   url.searchParams.set("view", "cm");
@@ -124,6 +126,11 @@ export function gmailComposeUrl(input: {
   const cc = input.cc?.trim();
   if (cc && cc.toLowerCase() !== input.to.trim().toLowerCase()) {
     url.searchParams.set("cc", cc);
+  }
+  if (input.body) {
+    // Leading RLM asks clients to treat the prefilled body as right-to-left.
+    const body = input.rtl ? `\u200F${input.body}` : input.body;
+    url.searchParams.set("body", body);
   }
   return url.toString();
 }
@@ -142,33 +149,10 @@ export function openMailtoInNewTab(href: string): boolean {
   return true;
 }
 
-/** Copy an RTL HTML letter so pasting into Gmail keeps right-to-left. */
-export async function copyInviteHtml(html: string, plain: string): Promise<boolean> {
-  if (typeof navigator === "undefined" || !navigator.clipboard) return false;
-  try {
-    if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "text/html": new Blob([html], { type: "text/html" }),
-          "text/plain": new Blob([plain], { type: "text/plain" }),
-        }),
-      ]);
-      return true;
-    }
-    await navigator.clipboard.writeText(plain);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Open a simple right-to-left email preview page (Hebrew). */
+/** Open a right-to-left email preview page (Hebrew), separate from Gmail. */
 export function openInviteLetterHtmlTab(input: {
   subject: string;
   html: string;
-  gmailHref: string;
-  openGmailLabel: string;
-  pasteHint: string;
 }): boolean {
   if (typeof window === "undefined") return false;
   const doc = `<!DOCTYPE html>
@@ -197,16 +181,6 @@ export function openInviteLetterHtmlTab(input: {
       text-align: right;
     }
     h1 { font-size: 1.35rem; margin: 0 0 1rem; }
-    .hint { margin-top: 1rem; color: #57534e; }
-    a.mail {
-      display: inline-block;
-      margin-top: 1rem;
-      padding: 0.65rem 1rem;
-      border-radius: 0.5rem;
-      background: #1c1917;
-      color: #fff;
-      text-decoration: none;
-    }
   </style>
 </head>
 <body dir="rtl">
@@ -214,8 +188,6 @@ export function openInviteLetterHtmlTab(input: {
     <h1>${escapeHtml(input.subject)}</h1>
     ${input.html}
   </div>
-  <p class="hint">${escapeHtml(input.pasteHint)}</p>
-  <p><a class="mail" href="${escapeHtml(input.gmailHref)}" target="_blank" rel="noopener noreferrer">${escapeHtml(input.openGmailLabel)}</a></p>
 </body>
 </html>`;
   const url = URL.createObjectURL(new Blob([doc], { type: "text/html;charset=utf-8" }));

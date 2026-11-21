@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  gmailComposeUrl,
   inviteLetter,
   inviteMailto,
   landingPageUrl,
@@ -76,6 +77,26 @@ describe("invite letter", () => {
     expect(href).toContain("subject=Hello");
     expect(href).toContain("body=Line%20one%0ALine%20two");
     expect(href).toContain("cc=uri.shani%40gmail.com");
+  });
+
+  it("fills the Gmail compose body from the app, with RLM for Hebrew", () => {
+    const href = gmailComposeUrl({
+      to: "noa@example.com",
+      cc: "uri.shani@gmail.com",
+      subject: "הזמנה",
+      body: "שלום נעה,\nשורה שנייה",
+      rtl: true,
+    });
+    expect(href.startsWith("https://mail.google.com/mail/?")).toBe(true);
+    expect(href).toContain("view=cm");
+    expect(href).toContain("to=noa%40example.com");
+    expect(href).toContain("su=");
+    expect(href).toContain("cc=uri.shani%40gmail.com");
+    // Leading RLM (\u200F) then the letter text — URLSearchParams encodes it.
+    expect(href).toContain("body=%E2%80%8F");
+    expect(decodeURIComponent(new URL(href).searchParams.get("body")!)).toBe(
+      "\u200Fשלום נעה,\nשורה שנייה",
+    );
   });
 
   it("opens mailto without replacing the current page location", () => {
