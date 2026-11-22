@@ -390,6 +390,16 @@ function AdminPage() {
 
   const knownEmails = new Set((profiles.data ?? []).map((profile) => profile.email?.toLowerCase()).filter(Boolean));
   const pending = (invites.data ?? []).filter((invite) => !knownEmails.has(invite.email.toLowerCase()));
+  const signedIn = [...(profiles.data ?? [])].sort((a, b) => {
+    const aRoles = (roles.data ?? []).filter((role) => role.user_id === a.id).length;
+    const bRoles = (roles.data ?? []).filter((role) => role.user_id === b.id).length;
+    // Self-registered (no roles) first so the admin can remove them quickly.
+    if ((aRoles === 0) !== (bRoles === 0)) return aRoles === 0 ? -1 : 1;
+    return (a.display_name ?? a.email ?? "").localeCompare(b.display_name ?? b.email ?? "", undefined, { sensitivity: "base" });
+  });
+  const selfRegisteredCount = signedIn.filter(
+    (profile) => !(roles.data ?? []).some((role) => role.user_id === profile.id),
+  ).length;
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-8">
@@ -514,26 +524,29 @@ function AdminPage() {
       <section className="mt-6 rounded-2xl border bg-paper p-5 shadow-soft">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xl">{t("signedIn")}</h2>
-          {(profiles.data ?? []).some((profile) => {
-            const mine = (roles.data ?? []).filter((role) => role.user_id === profile.id);
-            return mine.length === 0;
-          }) && (
-            <Button type="button" variant="outline" size="sm" onClick={() => void removeEveryoneWithoutAccess()}>
+          {selfRegisteredCount > 0 && (
+            <Button type="button" variant="destructive" size="sm" onClick={() => void removeEveryoneWithoutAccess()}>
               {t("purgeUninvited")}
             </Button>
           )}
         </div>
         <ul className="mt-3 divide-y">
-          {(profiles.data ?? []).map((profile) => {
+          {signedIn.map((profile) => {
             const mine = (roles.data ?? []).filter((role) => role.user_id === profile.id);
             const admin = mine.some((role) => role.role === "admin");
+            const selfRegistered = !admin && mine.length === 0;
             const assignable = ASSIGNABLE_ROLES.filter((role) => mine.some((item) => item.role === role));
             const address = profile.email?.trim().toLowerCase() ?? "";
             const label = profile.display_name?.trim() || address || profile.id;
             return (
-              <li key={profile.id} className="py-3">
+              <li key={profile.id} className={cn("py-3", selfRegistered && "bg-destructive/5")}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-medium">{profile.display_name} <span className="text-sm font-normal text-muted-foreground">{profile.email}</span></div>
+                  <div>
+                    <div className="font-medium">{profile.display_name} <span className="text-sm font-normal text-muted-foreground">{profile.email}</span></div>
+                    {selfRegistered && (
+                      <p className="mt-0.5 text-xs text-destructive">{t("selfRegistered")}</p>
+                    )}
+                  </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {address && !admin && (
                       <Button
@@ -553,9 +566,8 @@ function AdminPage() {
                     {!admin && (
                       <Button
                         type="button"
-                        variant="ghost"
+                        variant={selfRegistered ? "destructive" : "outline"}
                         size="sm"
-                        className="text-destructive"
                         title={t("removePerson")}
                         onClick={() => void removeSignedIn({ id: profile.id, name: label })}
                       >
