@@ -4,7 +4,7 @@ import {
   inviteLetter,
   inviteMailto,
   landingPageUrl,
-  openMailtoInNewTab,
+  openExternalUrl,
   resolveConcertInviter,
 } from "@/lib/invite-letter";
 
@@ -99,7 +99,7 @@ describe("invite letter", () => {
     );
   });
 
-  it("opens mailto without replacing the current page location", () => {
+  it("opens external URLs without replacing the current page location", () => {
     const clicks: string[] = [];
     const original = document.createElement.bind(document);
     const created: HTMLAnchorElement[] = [];
@@ -113,9 +113,10 @@ describe("invite letter", () => {
       }
       return el;
     });
-    expect(openMailtoInNewTab("mailto:noa%40example.com?subject=Hi")).toBe(true);
+    expect(openExternalUrl("mailto:noa%40example.com?subject=Hi")).toBe(true);
+    expect(openExternalUrl("https://mail.google.com/mail/?view=cm")).toBe(true);
     expect(created[0]?.target).toBe("_blank");
-    expect(clicks.length).toBe(1);
+    expect(clicks.length).toBe(2);
   });
 });
 

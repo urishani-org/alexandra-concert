@@ -16,8 +16,8 @@ import {
   inviteLetter,
   inviteMailto,
   landingPageUrl,
+  openExternalUrl,
   openInviteLetterHtmlTab,
-  openMailtoInNewTab,
   resolveConcertInviter,
   type ConcertInviter,
 } from "@/lib/invite-letter";
@@ -202,23 +202,18 @@ function AdminPage() {
     setReviewing(true);
   }
 
-  function openResend(person: { email: string; name: string; roles: AssignableRole[] }) {
-    setEmail(person.email);
-    setName(person.name);
-    setPicked(person.roles.length ? person.roles : ["performer"]);
-    setLetterOnly(true);
-    setReviewing(true);
-    setReport(null);
-  }
-
-  async function openInviteMailto(address: string, person: string): Promise<InviteStep> {
+  function openInviteMailto(
+    address: string,
+    person: string,
+    roles: AssignableRole[],
+  ): InviteStep {
     if (testMode && !adminAddress) {
       return { code: "mailtoFailed", ok: false, email: address };
     }
     const letter = inviteLetter({
       name: person,
       email: address,
-      roles: picked,
+      roles,
       landingUrl: landingPageUrl(window.location.origin),
       language: letterLang,
       inviter: concertInviter,
@@ -229,7 +224,6 @@ function AdminPage() {
     const subject = `${prefix}${letter.subject}`;
     try {
       if (letterLang === "he") {
-        // Open Gmail first (needs the click gesture). RTL preview is secondary.
         const gmailHref = gmailComposeUrl({
           to,
           cc,
@@ -237,13 +231,15 @@ function AdminPage() {
           body: letter.text,
           rtl: true,
         });
-        const opened = window.open(gmailHref, "_blank", "noopener,noreferrer");
-        if (!opened) return { code: "mailtoFailed", ok: false, email: to };
+        // Use <a> click — window.open(..., "noopener") returns null even on success.
+        if (!openExternalUrl(gmailHref)) {
+          return { code: "mailtoFailed", ok: false, email: to };
+        }
         openInviteLetterHtmlTab({ subject, html: letter.html });
         return { code: "letterTabOpened", ok: true };
       }
       const href = inviteMailto({ to, cc, subject, body: letter.text });
-      if (!openMailtoInNewTab(href)) {
+      if (!openExternalUrl(href)) {
         return { code: "mailtoFailed", ok: false, email: to };
       }
       return cc
@@ -254,32 +250,39 @@ function AdminPage() {
     }
   }
 
-  async function invite() {
-    const ready = formReady();
-    if (!ready) return;
-    const { address, person } = ready;
+  async function deliverInvite(input: {
+    address: string;
+    person: string;
+    roles: AssignableRole[];
+    onlyLetter: boolean;
+  }) {
+    const { address, person, roles, onlyLetter } = input;
     setSending(true);
     try {
-      // Open the mail draft immediately — before any await — so the browser keeps the click gesture.
-      const mailStep = await openInviteMailto(address, person);
-      if (!mailStep.ok) toast.error(fill(t("inviteStepMailtoFailed"), { email: address }));
+      // Open the draft first, still inside the click turn (no await yet).
+      const mailStep = openInviteMailto(address, person, roles);
+      if (!mailStep.ok) {
+        toast.error(fill(t("inviteStepMailtoFailed"), { email: address }));
+        setReport([mailStep]);
+        return;
+      }
 
       const result = await sendInvite({
         data: {
           email: address,
           name: person,
-          roles: picked,
+          roles,
           origin: window.location.origin,
           language: letterLang,
           testMode,
-          letterOnly,
+          letterOnly: onlyLetter,
           useMailto: true,
         },
       });
       const key = result.status === "invited" ? "invited" : result.status === "updated" ? "inviteUpdated" : "inviteNoEmail";
       setReport([...result.steps, mailStep]);
-      if (mailStep.ok) toast.success(fill(t(key), { email: address }));
-      if (!testMode) {
+      toast.success(fill(t(key), { email: address }));
+      if (!testMode && !onlyLetter) {
         setEmail("");
         setName("");
       }
@@ -287,13 +290,15 @@ function AdminPage() {
       setLetterOnly(false);
       refresh("invites", "roles", "profiles");
     } catch (error) {
-      const primary = picked.includes("performer") ? "performer" : picked[0]!;
+      const primary = roles.includes("performer") ? "performer" : roles[0]!;
       const { error: fallback } = await supabase.from("invites").upsert({ email: address, role: primary });
       if (fallback) toast.error(error instanceof Error ? error.message : t("inviteFailed"));
       else {
         toast.message(t("inviteNoEmail"));
-        setEmail("");
-        setName("");
+        if (!onlyLetter) {
+          setEmail("");
+          setName("");
+        }
         setReviewing(false);
         setLetterOnly(false);
         refresh("invites");
@@ -301,6 +306,34 @@ function AdminPage() {
     } finally {
       setSending(false);
     }
+  }
+
+  /** One click: open the letter draft now (no need to scroll up to the invite form). */
+  function openResend(person: { email: string; name: string; roles: AssignableRole[] }) {
+    const roles = person.roles.length ? person.roles : (["performer"] as AssignableRole[]);
+    setEmail(person.email);
+    setName(person.name);
+    setPicked(roles);
+    setLetterOnly(true);
+    setReviewing(false);
+    setReport(null);
+    void deliverInvite({
+      address: person.email,
+      person: person.name,
+      roles,
+      onlyLetter: true,
+    });
+  }
+
+  async function invite() {
+    const ready = formReady();
+    if (!ready) return;
+    await deliverInvite({
+      address: ready.address,
+      person: ready.person,
+      roles: picked,
+      onlyLetter: letterOnly,
+    });
   }
 
   async function changeRole(userId: string, role: AssignableRole, grant: boolean) {

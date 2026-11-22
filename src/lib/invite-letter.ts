@@ -135,8 +135,12 @@ export function gmailComposeUrl(input: {
   return url.toString();
 }
 
-/** Trigger mailto without navigating away from the current page. */
-export function openMailtoInNewTab(href: string): boolean {
+/**
+ * Open a URL (mailto or https) via a temporary link click.
+ * Prefer this over window.open(..., "noopener"): that API often returns null
+ * even when the tab opened, which made invite resend look like a failure.
+ */
+export function openExternalUrl(href: string): boolean {
   if (typeof document === "undefined") return false;
   const anchor = document.createElement("a");
   anchor.href = href;
@@ -147,6 +151,11 @@ export function openMailtoInNewTab(href: string): boolean {
   anchor.click();
   anchor.remove();
   return true;
+}
+
+/** Trigger mailto without navigating away from the current page. */
+export function openMailtoInNewTab(href: string): boolean {
+  return openExternalUrl(href);
 }
 
 /** Open a right-to-left email preview page (Hebrew), separate from Gmail. */
