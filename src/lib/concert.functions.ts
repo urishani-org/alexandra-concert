@@ -178,12 +178,16 @@ export const sendInvite = createServerFn({ method: "POST" })
         userId = profile.id;
         steps.push({ code: "accountUpdated", ok: true, email: data.email });
       }
-      const otp = await supabaseAdmin.auth.signInWithOtp({
-        email: data.email,
-        options: { emailRedirectTo: redirectTo },
-      });
-      emailed = !otp.error;
-      steps.push({ code: "signinSent", ok: emailed, email: data.email });
+      // Mailto resend only opens the letter in the browser — skip OTP so rate limits
+      // do not hang or block the "send letter again" button.
+      if (!data.useMailto) {
+        const otp = await supabaseAdmin.auth.signInWithOtp({
+          email: data.email,
+          options: { emailRedirectTo: redirectTo },
+        });
+        emailed = !otp.error;
+        steps.push({ code: "signinSent", ok: emailed, email: data.email });
+      }
     } else {
       const invited = await supabaseAdmin.auth.admin.inviteUserByEmail(data.email, {
         data: { full_name: data.name },
@@ -227,7 +231,7 @@ export const sendInvite = createServerFn({ method: "POST" })
       ? ("saved" as const)
       : !userId
         ? ("saved" as const)
-        : emailed
+        : emailed || (letterOnly && data.useMailto)
           ? created
             ? ("invited" as const)
             : ("updated" as const)

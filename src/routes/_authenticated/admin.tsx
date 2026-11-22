@@ -229,7 +229,7 @@ function AdminPage() {
     const subject = `${prefix}${letter.subject}`;
     try {
       if (letterLang === "he") {
-        // Fill Gmail body from the app (no manual paste). RTL preview opens in another tab.
+        // Open Gmail first (needs the click gesture). RTL preview is secondary.
         const gmailHref = gmailComposeUrl({
           to,
           cc,
@@ -237,9 +237,9 @@ function AdminPage() {
           body: letter.text,
           rtl: true,
         });
-        openInviteLetterHtmlTab({ subject, html: letter.html });
         const opened = window.open(gmailHref, "_blank", "noopener,noreferrer");
         if (!opened) return { code: "mailtoFailed", ok: false, email: to };
+        openInviteLetterHtmlTab({ subject, html: letter.html });
         return { code: "letterTabOpened", ok: true };
       }
       const href = inviteMailto({ to, cc, subject, body: letter.text });
@@ -260,6 +260,10 @@ function AdminPage() {
     const { address, person } = ready;
     setSending(true);
     try {
+      // Open the mail draft immediately — before any await — so the browser keeps the click gesture.
+      const mailStep = await openInviteMailto(address, person);
+      if (!mailStep.ok) toast.error(fill(t("inviteStepMailtoFailed"), { email: address }));
+
       const result = await sendInvite({
         data: {
           email: address,
@@ -273,9 +277,8 @@ function AdminPage() {
         },
       });
       const key = result.status === "invited" ? "invited" : result.status === "updated" ? "inviteUpdated" : "inviteNoEmail";
-      const mailStep = await openInviteMailto(address, person);
       setReport([...result.steps, mailStep]);
-      toast.success(fill(t(key), { email: address }));
+      if (mailStep.ok) toast.success(fill(t(key), { email: address }));
       if (!testMode) {
         setEmail("");
         setName("");
@@ -429,6 +432,7 @@ function AdminPage() {
                     size="icon"
                     className="size-7"
                     title={t("resendLetter")}
+                    disabled={sending}
                     onClick={() => openResend({
                       email: invite.email,
                       name: invite.email.split("@")[0] || invite.email,
@@ -462,6 +466,7 @@ function AdminPage() {
                       type="button"
                       variant="outline"
                       size="sm"
+                      disabled={sending}
                       onClick={() => openResend({
                         email: address,
                         name: profile.display_name?.trim() || address.split("@")[0] || address,
