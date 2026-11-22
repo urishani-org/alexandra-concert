@@ -8,7 +8,14 @@ import { LanguageToggle } from "@/components/concert/LanguageToggle";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { discardInvite, sendInvite, setPersonRole, type InviteStep } from "@/lib/concert.functions";
+import {
+  discardInvite,
+  purgeUninvited,
+  removePerson,
+  sendInvite,
+  setPersonRole,
+  type InviteStep,
+} from "@/lib/concert.functions";
 import { must, useInvalidate, useProfiles, useRoles, type AppRole } from "@/lib/data";
 import { useI18n } from "@/lib/i18n";
 import {
@@ -359,6 +366,28 @@ function AdminPage() {
     refresh("invites");
   }
 
+  async function removeSignedIn(person: { id: string; name: string }) {
+    if (!window.confirm(fill(t("removePersonConfirm"), { name: person.name }))) return;
+    try {
+      await removePerson({ data: { userId: person.id } });
+      toast.success(fill(t("personRemoved"), { name: person.name }));
+      refresh("profiles", "roles", "invites");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("inviteFailed"));
+    }
+  }
+
+  async function removeEveryoneWithoutAccess() {
+    if (!window.confirm(t("purgeUninvitedConfirm"))) return;
+    try {
+      const result = await purgeUninvited();
+      toast.success(fill(t("purgeUninvitedDone"), { count: String(result.removed) }));
+      refresh("profiles", "roles", "invites");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("inviteFailed"));
+    }
+  }
+
   const knownEmails = new Set((profiles.data ?? []).map((profile) => profile.email?.toLowerCase()).filter(Boolean));
   const pending = (invites.data ?? []).filter((invite) => !knownEmails.has(invite.email.toLowerCase()));
 
@@ -483,32 +512,57 @@ function AdminPage() {
       </section>
 
       <section className="mt-6 rounded-2xl border bg-paper p-5 shadow-soft">
-        <h2 className="text-xl">{t("signedIn")}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xl">{t("signedIn")}</h2>
+          {(profiles.data ?? []).some((profile) => {
+            const mine = (roles.data ?? []).filter((role) => role.user_id === profile.id);
+            return mine.length === 0;
+          }) && (
+            <Button type="button" variant="outline" size="sm" onClick={() => void removeEveryoneWithoutAccess()}>
+              {t("purgeUninvited")}
+            </Button>
+          )}
+        </div>
         <ul className="mt-3 divide-y">
           {(profiles.data ?? []).map((profile) => {
             const mine = (roles.data ?? []).filter((role) => role.user_id === profile.id);
             const admin = mine.some((role) => role.role === "admin");
             const assignable = ASSIGNABLE_ROLES.filter((role) => mine.some((item) => item.role === role));
             const address = profile.email?.trim().toLowerCase() ?? "";
+            const label = profile.display_name?.trim() || address || profile.id;
             return (
               <li key={profile.id} className="py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-medium">{profile.display_name} <span className="text-sm font-normal text-muted-foreground">{profile.email}</span></div>
-                  {address && !admin && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={sending}
-                      onClick={() => openResend({
-                        email: address,
-                        name: profile.display_name?.trim() || address.split("@")[0] || address,
-                        roles: assignable.length ? assignable : ["performer"],
-                      })}
-                    >
-                      <Mail /> {t("resendLetter")}
-                    </Button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {address && !admin && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={sending}
+                        onClick={() => openResend({
+                          email: address,
+                          name: profile.display_name?.trim() || address.split("@")[0] || address,
+                          roles: assignable.length ? assignable : ["performer"],
+                        })}
+                      >
+                        <Mail /> {t("resendLetter")}
+                      </Button>
+                    )}
+                    {!admin && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="text-destructive"
+                        title={t("removePerson")}
+                        onClick={() => void removeSignedIn({ id: profile.id, name: label })}
+                      >
+                        <Trash2 /> {t("removePerson")}
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {admin && <span className="rounded-md bg-primary px-3 py-1 text-xs text-primary-foreground">{t("roleAdmin")}</span>}

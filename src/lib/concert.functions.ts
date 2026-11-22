@@ -53,6 +53,40 @@ const RemoveInviteInput = z.object({
   email: z.string().trim().toLowerCase().email(),
 });
 
+const RemovePersonInput = z.object({
+  userId: z.string().uuid(),
+});
+
+const SignInEmailInput = z.object({
+  email: z.string().trim().toLowerCase().email(),
+});
+
+/** Same bootstrap admin as public.handle_new_user — always allowed to sign in. */
+const BOOTSTRAP_ADMIN_EMAIL = "uri.shani@gmail.com";
+
+async function emailIsAllowed(email: string): Promise<boolean> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized.includes("@")) return false;
+  if (normalized === BOOTSTRAP_ADMIN_EMAIL) return true;
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const invite = await supabaseAdmin.from("invites").select("email").ilike("email", normalized).maybeSingle();
+  if (invite.data) return true;
+  const { data: profile } = await supabaseAdmin.from("profiles").select("id").ilike("email", normalized).maybeSingle();
+  if (!profile) return false;
+  const roles = await rolesFor(profile.id);
+  return roles.size > 0;
+}
+
+async function deleteAuthUser(userId: string, email?: string | null) {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const address = email?.trim().toLowerCase();
+  if (address?.includes("@")) {
+    await supabaseAdmin.from("invites").delete().eq("email", address);
+  }
+  const removed = await supabaseAdmin.auth.admin.deleteUser(userId);
+  if (removed.error) throw new Error(removed.error.message);
+}
+
 const WriteInput = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("items"),
@@ -125,7 +159,7 @@ export const claimRoles = createServerFn({ method: "POST" })
     try {
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
       const { data, error } = await supabaseAdmin.auth.admin.getUserById(context.userId);
-      if (error || !data.user) return { ok: false as const };
+      if (error || !data.user) return { ok: false as const, allowed: false as const };
       let roles = rolesGrantedByAdmin(data.user.app_metadata);
       if (!roles.length && data.user.email) {
         const invite = await supabaseAdmin.from("invites").select("role").ilike("email", data.user.email).maybeSingle();
@@ -138,10 +172,23 @@ export const claimRoles = createServerFn({ method: "POST" })
       if (name) {
         await supabaseAdmin.from("profiles").update({ display_name: name }).eq("id", context.userId);
       }
-      return { ok: true as const };
+      const held = await rolesFor(context.userId);
+      if (held.size > 0) return { ok: true as const, allowed: true as const };
+      // No invite and no role — remove the account so strangers cannot stay signed in.
+      await deleteAuthUser(context.userId, data.user.email);
+      return { ok: true as const, allowed: false as const };
     } catch {
-      return { ok: false as const };
+      // Transient failures must not eject invited members (including the admin).
+      return { ok: false as const, allowed: true as const };
     }
+  });
+
+/** Public check before magic-link: only invited people (or existing members) may request sign-in. */
+export const canRequestSignIn = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => parse(SignInEmailInput, input))
+  .handler(async ({ data }) => {
+    const allowed = await emailIsAllowed(data.email);
+    return { allowed };
   });
 
 export const sendInvite = createServerFn({ method: "POST" })
@@ -421,6 +468,44 @@ export const discardInvite = createServerFn({ method: "POST" })
     const removed = await supabaseAdmin.from("invites").delete().eq("email", data.email);
     if (removed.error) throw new Error(removed.error.message);
     return { ok: true as const };
+  });
+
+/** Admin removes a signed-in person (and their auth account). Cannot remove the admin. */
+export const removePerson = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => parse(RemovePersonInput, input))
+  .handler(async ({ data, context }) => {
+    await requireAdmin(context.userId);
+    if (data.userId === context.userId) throw new Error("You cannot remove yourself.");
+    const roles = await rolesFor(data.userId);
+    if (roles.has("admin")) throw new Error("The admin cannot be removed.");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: profile } = await supabaseAdmin.from("profiles").select("email").eq("id", data.userId).maybeSingle();
+    await deleteAuthUser(data.userId, profile?.email);
+    return { ok: true as const };
+  });
+
+/** Admin deletes every signed-in account that has no role (uninvited or fully revoked). */
+export const purgeUninvited = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    await requireAdmin(context.userId);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const [{ data: profiles, error: profileError }, { data: roleRows, error: roleError }] = await Promise.all([
+      supabaseAdmin.from("profiles").select("id, email"),
+      supabaseAdmin.from("user_roles").select("user_id, role"),
+    ]);
+    if (profileError) throw new Error(profileError.message);
+    if (roleError) throw new Error(roleError.message);
+    const withRoles = new Set((roleRows ?? []).map((row) => row.user_id));
+    let removed = 0;
+    for (const profile of profiles ?? []) {
+      if (profile.id === context.userId) continue;
+      if (withRoles.has(profile.id)) continue;
+      await deleteAuthUser(profile.id, profile.email);
+      removed += 1;
+    }
+    return { ok: true as const, removed };
   });
 
 export const writeProgram = createServerFn({ method: "POST" })

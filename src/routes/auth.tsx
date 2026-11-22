@@ -6,9 +6,13 @@ import { supabase } from "@/integrations/supabase/client";
 import { LanguageToggle } from "@/components/concert/LanguageToggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { canRequestSignIn } from "@/lib/concert.functions";
 import { useI18n } from "@/lib/i18n";
 
 export const Route = createFileRoute("/auth")({
+  validateSearch: (search: Record<string, unknown>) => ({
+    denied: search.denied === true || search.denied === "true" || search.denied === "1",
+  }),
   head: () => ({
     meta: [
       { title: "Sign in — Alexandra Memorial Concert" },
@@ -37,8 +41,13 @@ function MicrosoftLogo() {
 function AuthPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
+  const { denied } = Route.useSearch();
   const [busy, setBusy] = useState<Provider | "email" | null>(null);
   const [email, setEmail] = useState("");
+
+  useEffect(() => {
+    if (denied) toast.error(t("signInDenied"));
+  }, [denied, t]);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -48,6 +57,7 @@ function AuthPage() {
 
   async function signIn(p: Provider) {
     setBusy(p);
+    // OAuth email is unknown until return; uninvited accounts are removed in claimRoles.
     const result = await lovable.auth.signInWithOAuth(p, { redirect_uri: window.location.origin + "/auth" });
     if (result.error) {
       toast.error(t("signInFailed"));
@@ -59,19 +69,30 @@ function AuthPage() {
   }
 
   async function emailLink() {
-    const address = email.trim();
+    const address = email.trim().toLowerCase();
     if (!/^\S+@\S+\.\S+$/.test(address)) {
       toast.error(t("enterEmail"));
       return;
     }
     setBusy("email");
-    const { error } = await supabase.auth.signInWithOtp({
-      email: address,
-      options: { emailRedirectTo: window.location.origin + "/auth" },
-    });
-    setBusy(null);
-    if (error) toast.error(error.message);
-    else toast.success(t("emailSent"));
+    try {
+      const access = await canRequestSignIn({ data: { email: address } });
+      if (!access.allowed) {
+        toast.error(t("signInDenied"));
+        setBusy(null);
+        return;
+      }
+      const { error } = await supabase.auth.signInWithOtp({
+        email: address,
+        options: { emailRedirectTo: window.location.origin + "/auth" },
+      });
+      if (error) toast.error(error.message);
+      else toast.success(t("emailSent"));
+    } catch {
+      toast.error(t("signInFailed"));
+    } finally {
+      setBusy(null);
+    }
   }
 
   return (
@@ -80,6 +101,7 @@ function AuthPage() {
         <LanguageToggle className="mx-auto" />
         <p className="mt-6 text-xs uppercase tracking-[0.3em] text-muted-foreground">{t("authEyebrow")}</p>
         <h1 className="mt-2 text-3xl text-foreground">{t("authTitle")}</h1>
+        <p className="mt-3 text-sm text-muted-foreground">{t("inviteOnlyHelp")}</p>
         <div className="mx-auto my-6 h-px w-16 bg-gold" />
         <div className="flex flex-col gap-3">
           <Button variant="provider" size="provider" disabled={!!busy} onClick={() => signIn("google")}>
