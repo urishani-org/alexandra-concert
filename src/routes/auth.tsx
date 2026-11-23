@@ -5,8 +5,6 @@ import { lovable } from "@/integrations/lovable/index";
 import { supabase } from "@/integrations/supabase/client";
 import { LanguageToggle } from "@/components/concert/LanguageToggle";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { canRequestSignIn } from "@/lib/concert.functions";
 import { useI18n } from "@/lib/i18n";
 
 export const Route = createFileRoute("/auth")({
@@ -42,8 +40,7 @@ function AuthPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const { denied } = Route.useSearch();
-  const [busy, setBusy] = useState<Provider | "email" | null>(null);
-  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState<Provider | null>(null);
 
   useEffect(() => {
     if (denied) toast.error(t("signInDenied"));
@@ -58,7 +55,9 @@ function AuthPage() {
   async function signIn(p: Provider) {
     setBusy(p);
     // OAuth email is unknown until return; uninvited accounts are removed in claimRoles.
-    const result = await lovable.auth.signInWithOAuth(p, { redirect_uri: window.location.origin + "/auth" });
+    const result = await lovable.auth.signInWithOAuth(p, {
+      redirect_uri: window.location.origin + "/auth",
+    });
     if (result.error) {
       toast.error(t("signInFailed"));
       setBusy(null);
@@ -66,33 +65,6 @@ function AuthPage() {
     }
     if (result.redirected) return;
     navigate({ to: "/concert", replace: true });
-  }
-
-  async function emailLink() {
-    const address = email.trim().toLowerCase();
-    if (!/^\S+@\S+\.\S+$/.test(address)) {
-      toast.error(t("enterEmail"));
-      return;
-    }
-    setBusy("email");
-    try {
-      const access = await canRequestSignIn({ data: { email: address } });
-      if (!access.allowed) {
-        toast.error(t("signInDenied"));
-        setBusy(null);
-        return;
-      }
-      const { error } = await supabase.auth.signInWithOtp({
-        email: address,
-        options: { emailRedirectTo: window.location.origin + "/auth" },
-      });
-      if (error) toast.error(error.message);
-      else toast.success(t("emailSent"));
-    } catch {
-      toast.error(t("signInFailed"));
-    } finally {
-      setBusy(null);
-    }
   }
 
   return (
@@ -112,21 +84,6 @@ function AuthPage() {
           </Button>
           <Button variant="apple" size="provider" disabled={!!busy} onClick={() => signIn("apple")}>
             {t("continueApple")}
-          </Button>
-        </div>
-        <p className="my-4 text-xs uppercase tracking-[0.2em] text-muted-foreground">{t("or")}</p>
-        <div className="flex flex-col gap-2">
-          <Input
-            type="email"
-            placeholder={t("emailPlaceholder")}
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") void emailLink();
-            }}
-          />
-          <Button variant="outline" disabled={!!busy} onClick={emailLink}>
-            {busy === "email" ? t("emailSending") : t("emailSignIn")}
           </Button>
         </div>
       </div>
