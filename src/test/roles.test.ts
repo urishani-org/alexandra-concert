@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { en, he } from "@/lib/messages";
-import { ASSIGNABLE_ROLES, canDiscardVersion, canManageProgram, isPermutation, rolesGrantedByAdmin } from "@/lib/roles";
+import { ASSIGNABLE_ROLES, canDiscardVersion, canEditOthersPieces, canManageProgram, isPermutation, rolesGrantedByAdmin } from "@/lib/roles";
 
 describe("roles", () => {
   it("lets performers shape the program and keeps admin off the invite list", () => {
@@ -8,6 +8,13 @@ describe("roles", () => {
     expect(canManageProgram(["announcer"])).toBe(false);
     expect(canManageProgram(["manager"])).toBe(true);
     expect(ASSIGNABLE_ROLES).not.toContain("admin");
+  });
+
+  it("lets admin and manager edit other people’s piece lists", () => {
+    expect(canEditOthersPieces(["admin"])).toBe(true);
+    expect(canEditOthersPieces(["manager"])).toBe(true);
+    expect(canEditOthersPieces(["performer"])).toBe(false);
+    expect(canEditOthersPieces(["announcer"])).toBe(false);
   });
 
   it("grants only roles the admin stored, never admin and never a self-edited list", () => {

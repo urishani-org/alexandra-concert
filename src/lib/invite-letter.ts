@@ -58,16 +58,22 @@ export function inviteLetter(input: {
   landingUrl: string;
   language: Lang;
   inviter: ConcertInviter;
+  accessCode?: string;
+  accessUrl?: string;
 }): { subject: string; text: string; html: string } {
   const messages = input.language === "he" ? he : en;
   const roles = ASSIGNABLE_ROLES.filter((role) => input.roles.includes(role))
     .map((role) => messages[ROLE_KEY[role]])
     .join(", ");
+  const accessCode = input.accessCode?.trim() ?? "";
+  const accessUrl = input.accessUrl?.trim() || (accessCode ? `${input.landingUrl.replace(/\/?$/, "/")}auth?id=${accessCode}` : "");
   const values = {
     name: input.name.trim(),
     email: input.email.trim(),
     roles,
     url: input.landingUrl,
+    accessCode,
+    accessUrl,
     inviter: input.inviter.name.trim(),
     inviterEmail: input.inviter.email.trim(),
     inviterPhone: input.inviter.phone ? `\n${input.inviter.phone.trim()}` : "",
@@ -77,10 +83,17 @@ export function inviteLetter(input: {
   const rtl = input.language === "he";
   const escaped = escapeHtml(text);
   const escapedUrl = escapeHtml(input.landingUrl);
-  const linked = escaped.replace(
+  const escapedAccessUrl = escapeHtml(accessUrl);
+  let linked = escaped.replace(
     escapedUrl,
     `<a href="${escapedUrl}" dir="ltr" style="unicode-bidi:isolate">${escapedUrl}</a>`,
   );
+  if (escapedAccessUrl && escapedAccessUrl !== escapedUrl) {
+    linked = linked.replace(
+      escapedAccessUrl,
+      `<a href="${escapedAccessUrl}" dir="ltr" style="unicode-bidi:isolate">${escapedAccessUrl}</a>`,
+    );
+  }
   const dir = rtl ? "rtl" : "ltr";
   const lang = rtl ? "he" : "en";
   const align = rtl ? "right" : "left";

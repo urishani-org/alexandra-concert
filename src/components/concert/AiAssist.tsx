@@ -84,6 +84,7 @@ export function AiField({
   const [level, setLevel] = useState<Level>("spelling");
   const [edits, setEdits] = useState<TextEdit[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [suggestions, setSuggestions] = useState<string[] | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState<"run" | "lookup" | "draft" | null>(null);
   const nameOnly = lookup !== undefined;
@@ -97,6 +98,7 @@ export function AiField({
   function clearMarks() {
     setEdits(null);
     setNote(null);
+    setSuggestions(null);
   }
 
   function acceptPending() {
@@ -176,10 +178,21 @@ export function AiField({
         return;
       }
       setNote(result.note);
-      if (result.found && result.canonical && result.canonical.trim().toLocaleLowerCase() !== value.trim().toLocaleLowerCase()) {
+      const options = result.suggestions ?? [];
+      if (options.length > 0) {
+        setSuggestions(options);
+        setEdits(
+          result.found && result.canonical && result.canonical.trim().toLocaleLowerCase() !== value.trim().toLocaleLowerCase()
+            ? [{ id: "name", start: 0, end: value.length, replacement: result.canonical }]
+            : null,
+        );
+        setOpen(true);
+      } else if (result.found && result.canonical && result.canonical.trim().toLocaleLowerCase() !== value.trim().toLocaleLowerCase()) {
+        setSuggestions(null);
         setEdits([{ id: "name", start: 0, end: value.length, replacement: result.canonical }]);
         setOpen(false);
       } else {
+        setSuggestions(null);
         setEdits(null);
       }
     } catch (error) {
@@ -187,6 +200,12 @@ export function AiField({
     } finally {
       setBusy(null);
     }
+  }
+
+  function pickSuggestion(next: string) {
+    onChange(next);
+    clearMarks();
+    setOpen(false);
   }
 
   async function prepare() {
@@ -360,9 +379,30 @@ export function AiField({
     );
   }
 
+  const suggestionList = suggestions && suggestions.length > 0 && (
+    <div className="space-y-2 border-t px-3 py-2">
+      <p className="text-xs text-muted-foreground">{t("nameSuggestions")}</p>
+      <div className="flex flex-col gap-1.5">
+        {suggestions.map((item) => (
+          <Button
+            key={item}
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-auto justify-start whitespace-normal px-2 py-1.5 text-start text-sm"
+            onClick={() => pickSuggestion(item)}
+          >
+            {item}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+
   return (
     <div className={cn("rounded-md border border-input bg-background shadow-sm focus-within:ring-1 focus-within:ring-ring", className)}>
       {note && <p className="px-3 pt-2 text-xs text-muted-foreground">{note}</p>}
+      {suggestionList}
       {reviewing ? (
         markedText
       ) : multiline ? (

@@ -1,9 +1,15 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { LanguageToggle } from "@/components/concert/LanguageToggle";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n";
 
 export const Route = createFileRoute("/")({
+  validateSearch: (search: Record<string, unknown>) => ({
+    id: typeof search.id === "string" ? search.id.trim() : undefined,
+  }),
+  beforeLoad: ({ search }) => {
+    if (search.id) throw redirect({ to: "/auth", search: { id: search.id } });
+  },
   head: () => ({
     meta: [
       { title: "Alexandra Memorial Concert" },

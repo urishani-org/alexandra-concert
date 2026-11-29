@@ -25,6 +25,8 @@ describe("invite letter", () => {
       landingUrl,
       language: "en",
       inviter,
+      accessCode: "Ab12Cd34",
+      accessUrl: "https://concert.example/auth?id=Ab12Cd34",
     });
     expect(letter.text).toContain("Hello Noa <script>,");
     expect(letter.text).toContain(
@@ -32,8 +34,10 @@ describe("invite letter", () => {
     );
     expect(letter.text).toContain("You are authorized for: Performer, Announcer.");
     expect(letter.text).toContain(landingUrl);
+    expect(letter.text).toContain("Your personal access code is: Ab12Cd34");
+    expect(letter.text).toContain("https://concert.example/auth?id=Ab12Cd34");
     expect(letter.text).toContain(
-      "Please log in using your email (noa@example.com), then enter the program section.",
+      "You can also sign in with Google, Microsoft, or Apple using noa@example.com, then enter the program section.",
     );
     expect(letter.text).toContain("You were invited by Uri Shani");
     expect(letter.text).toContain("uri.shani@gmail.com");
@@ -53,13 +57,16 @@ describe("invite letter", () => {
       landingUrl,
       language: "he",
       inviter,
+      accessCode: "He12Ab34",
+      accessUrl: "https://concert.example/auth?id=He12Ab34",
     });
     expect(letter.subject).toContain("הזמנה");
     expect(letter.text).toContain("שלום נעה,");
     expect(letter.text).toContain("זוהי הזמנה להשתתף בהכנת ניהול וביצוע הקונצרט המתוכנן לזכרה של אלכסנדרה.");
     expect(letter.text).toContain("ההרשאות שלך: מנהל תוכנית.");
     expect(letter.text).toContain(landingUrl);
-    expect(letter.text).toContain("יש להיכנס עם כתובת הדואר שלך (noa@example.com), ואז להיכנס לאזור התוכנית.");
+    expect(letter.text).toContain("קוד הגישה האישי שלך: He12Ab34");
+    expect(letter.text).toContain("https://concert.example/auth?id=He12Ab34");
     expect(letter.text).toContain("הוזמנת על ידי Uri Shani");
     expect(letter.html.startsWith('<div dir="rtl" lang="he"')).toBe(true);
     expect(letter.html).toContain('direction:rtl');

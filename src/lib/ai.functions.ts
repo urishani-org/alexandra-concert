@@ -46,7 +46,7 @@ export type AssistResult =
   | { ok: false; error: string; credits?: boolean };
 export type DraftResult = { ok: true; text: string } | { ok: false; error: string; credits?: boolean };
 export type NameResult =
-  | { ok: true; found: boolean; canonical: string | null; note: string }
+  | { ok: true; found: boolean; canonical: string | null; suggestions: string[]; note: string }
   | { ok: false; error: string; credits?: boolean };
 export type OrderResult = { ok: true; order: string[]; reason: string } | { ok: false; error: string; credits?: boolean };
 
@@ -201,15 +201,17 @@ export const checkMusicName = createServerFn({ method: "POST" })
         data.kind === "piece"
           ? "Decide whether the text is the known title of a published musical work."
           : "Decide whether the text is the name of a real composer.",
-        "Return JSON only, with keys found (boolean), canonical (string or null), and note (string).",
+        "Return JSON only, with keys found (boolean), canonical (string or null), suggestions (string array), and note (string).",
         "Set found to true only when you are confident. canonical is the usual concert-program spelling.",
         "If the typed name is already the usual spelling, found is true and canonical equals that spelling.",
         "If it may be an original piece, a student work, a nickname, or you are not sure, set found to false and canonical to null.",
+        "When the typed name is incomplete or ambiguous, put up to 5 plausible exact completions in suggestions (usual concert spelling).",
+        "When found is true, suggestions may still list close alternate spellings or related works; omit duplicates of canonical.",
         "Do not replace the text with a famous work merely because a few words are similar.",
-        `note is one sentence in ${languageName(data.language)}. When found is false, say that no reliable match was found so the typed name should stay.`,
+        `note is one sentence in ${languageName(data.language)}. When found is false, say that no reliable match was found so the typed name should stay, unless suggestions are offered.`,
       ].join(" "),
       JSON.stringify({ text: data.text, hint: data.hint ?? "" }),
-      0.1,
+      0.2,
     );
     if ("error" in result) return fail(result.error, data.language);
     try {
@@ -217,12 +219,18 @@ export const checkMusicName = createServerFn({ method: "POST" })
         .object({
           found: z.boolean(),
           canonical: z.string().nullable(),
+          suggestions: z.array(z.string()).max(8).optional(),
           note: z.string(),
         })
         .parse(readJson(result.text));
-      if (!parsed.found) return { ok: true, found: false, canonical: null, note: parsed.note };
-      const canonical = parsed.canonical?.trim() || data.text;
-      return { ok: true, found: true, canonical, note: parsed.note };
+      const typed = data.text.trim();
+      const canonical = parsed.found ? parsed.canonical?.trim() || typed : null;
+      const suggestions = [...new Set((parsed.suggestions ?? []).map((item) => item.trim()).filter(Boolean))]
+        .filter((item) => item.toLocaleLowerCase() !== typed.toLocaleLowerCase())
+        .filter((item) => !canonical || item.toLocaleLowerCase() !== canonical.toLocaleLowerCase())
+        .slice(0, 5);
+      if (!parsed.found) return { ok: true, found: false, canonical: null, suggestions, note: parsed.note };
+      return { ok: true, found: true, canonical: canonical ?? typed, suggestions, note: parsed.note };
     } catch {
       return fail("empty", data.language);
     }

@@ -1,8 +1,16 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { checkMusicName } from "@/lib/ai.functions";
+import { savePiece } from "@/lib/concert.functions";
 import { useI18n } from "@/lib/i18n";
+import {
+  loadPieceExtras,
+  savePieceExtras,
+  signedPieceFileUrl,
+  uploadPieceScore,
+} from "@/lib/piece-extras";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -23,7 +31,7 @@ type Props = {
   embedded?: boolean;
 };
 
-type NameHit = { canonical: string; note: string };
+type NameHit = { canonical: string; note: string; suggestions: string[] };
 type Review = { title: NameHit | null; composer: NameHit | null; misses: string[] };
 
 function sameName(left: string, right: string) {
@@ -40,14 +48,21 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved, embedde
   const [applause, setApplause] = useState("0:20");
   const [announcement, setAnnouncement] = useState("");
   const [links, setLinks] = useState("");
+  const [notes, setNotes] = useState("");
   const [taught, setTaught] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  const [scoreFile, setScoreFile] = useState<File | null>(null);
+  const [scorePath, setScorePath] = useState<string | null>(null);
+  const [scoreUrl, setScoreUrl] = useState<string | null>(null);
   const [removeAudio, setRemoveAudio] = useState(false);
+  const [removeScore, setRemoveScore] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingSpeech, setEditingSpeech] = useState(false);
   const [speechBaseline, setSpeechBaseline] = useState("");
   const [savingSpeech, setSavingSpeech] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [scoreOpen, setScoreOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -60,9 +75,26 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved, embedde
     setLinks((piece?.links ?? []).join("\n"));
     setTaught(piece?.taught_by_alexandra ?? false);
     setFile(null);
+    setScoreFile(null);
     setRemoveAudio(false);
+    setRemoveScore(false);
     setReview(null);
     setEditingSpeech(false);
+    setNotesOpen(false);
+    setScoreOpen(false);
+    setNotes("");
+    setScorePath(null);
+    setScoreUrl(null);
+    if (!piece?.id) return;
+    void loadPieceExtras(piece.id)
+      .then(async (extras) => {
+        setNotes(extras.notes);
+        setScorePath(extras.score_path);
+        if (extras.score_path) setScoreUrl(await signedPieceFileUrl(extras.score_path));
+        if (extras.notes.trim()) setNotesOpen(true);
+        if (extras.score_path) setScoreOpen(true);
+      })
+      .catch(() => undefined);
   }, [open, piece]);
 
   async function reviewNames(nextTitle: string, nextComposer: string): Promise<Review> {
@@ -83,21 +115,42 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved, embedde
       if (titleCheck.credits) markAiOff();
       toast.error(titleCheck.credits ? t("aiCredits") : titleCheck.error);
     }
-    if (titleCheck?.ok && titleCheck.found && titleCheck.canonical && !sameName(titleCheck.canonical, nextTitle)) {
-      result.title = { canonical: titleCheck.canonical, note: titleCheck.note };
-    } else if (titleCheck?.ok && !titleCheck.found) {
-      result.misses.push(titleCheck.note || t("noMatchKept"));
+    if (titleCheck?.ok) {
+      const suggestions = titleCheck.suggestions ?? [];
+      if (titleCheck.found && titleCheck.canonical && !sameName(titleCheck.canonical, nextTitle)) {
+        result.title = { canonical: titleCheck.canonical, note: titleCheck.note, suggestions };
+      } else if (suggestions.length > 0) {
+        result.title = { canonical: suggestions[0]!, note: titleCheck.note, suggestions };
+      } else if (!titleCheck.found) {
+        result.misses.push(titleCheck.note || t("noMatchKept"));
+      }
     }
     if (composerCheck && !composerCheck.ok) {
       if (composerCheck.credits) markAiOff();
       toast.error(composerCheck.credits ? t("aiCredits") : composerCheck.error);
     }
-    if (composerCheck?.ok && composerCheck.found && composerCheck.canonical && !sameName(composerCheck.canonical, nextComposer)) {
-      result.composer = { canonical: composerCheck.canonical, note: composerCheck.note };
-    } else if (composerCheck?.ok && !composerCheck.found) {
-      result.misses.push(composerCheck.note || t("noMatchKept"));
+    if (composerCheck?.ok) {
+      const suggestions = composerCheck.suggestions ?? [];
+      if (composerCheck.found && composerCheck.canonical && !sameName(composerCheck.canonical, nextComposer)) {
+        result.composer = { canonical: composerCheck.canonical, note: composerCheck.note, suggestions };
+      } else if (suggestions.length > 0) {
+        result.composer = { canonical: suggestions[0]!, note: composerCheck.note, suggestions };
+      } else if (!composerCheck.found) {
+        result.misses.push(composerCheck.note || t("noMatchKept"));
+      }
     }
     return result;
+  }
+
+  async function persistExtras(pieceId: string) {
+    let nextScore = removeScore ? null : scorePath;
+    if (scoreFile) {
+      nextScore = await uploadPieceScore(ownerId, pieceId, scoreFile);
+    }
+    await savePieceExtras(pieceId, {
+      notes: notes.trim(),
+      score_path: nextScore,
+    });
   }
 
   async function commit(nextTitle: string, nextComposer: string) {
@@ -116,12 +169,12 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved, embedde
     try {
       let audio_path = removeAudio ? null : (piece?.audio_path ?? null);
       if (file) {
-        const path = `${ownerId}/${crypto.randomUUID()}-${file.name.replace(/[^\w.-]/g, "_")}`;
+        const path = `${ownerId}/${crypto.randomUUID()}-${file.name.replace(/[^\w.-]+/g, "_")}`;
         const { error } = await supabase.storage.from("audio").upload(path, file, { contentType: file.type });
         if (error) throw error;
         audio_path = path;
       }
-      const row = {
+      const fields = {
         title: nextTitle.trim(),
         composer: nextComposer.trim(),
         duration_sec: playing,
@@ -132,10 +185,15 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved, embedde
         taught_by_alexandra: taught,
         audio_path,
       };
-      const { error } = piece
-        ? await supabase.from("pieces").update(row).eq("id", piece.id)
-        : await supabase.from("pieces").insert({ ...row, owner_id: ownerId, position: Date.now() % 1e9 });
-      if (error) throw error;
+      const saved = await savePiece({
+        data: {
+          id: piece?.id ?? null,
+          ownerId,
+          fields,
+        },
+      });
+      const pieceId = saved.id;
+      if (pieceId) await persistExtras(pieceId);
       onSaved();
       if (!embedded) onOpenChange(false);
     } catch (error) {
@@ -152,8 +210,23 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved, embedde
     }
     setSavingSpeech(true);
     try {
-      const { error } = await supabase.from("pieces").update({ announcement }).eq("id", piece.id);
-      if (error) throw error;
+      await savePiece({
+        data: {
+          id: piece.id,
+          ownerId,
+          fields: {
+            title: piece.title,
+            composer: piece.composer,
+            duration_sec: piece.duration_sec,
+            announce_sec: piece.announce_sec,
+            applause_sec: piece.applause_sec,
+            announcement,
+            links: piece.links ?? [],
+            taught_by_alexandra: piece.taught_by_alexandra,
+            audio_path: piece.audio_path,
+          },
+        },
+      });
       toast.success(t("saveSpokenText"));
       onSaved();
       setEditingSpeech(false);
@@ -213,20 +286,30 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved, embedde
   const fields = (
         <div className="grid gap-4">
           <Field label={t("pieceName")}>
-            {embedded ? (
-              <Textarea rows={2} value={title} aria-label={t("pieceName")} className="min-h-0 resize-y" onChange={(event) => { setTitle(event.target.value); setReview(null); }} />
-            ) : (
-              <Input value={title} aria-label={t("pieceName")} onChange={(event) => { setTitle(event.target.value); setReview(null); }} />
-            )}
+            <AiField
+              value={title}
+              onChange={(next) => { setTitle(next); setReview(null); }}
+              purpose="piece"
+              lookup="piece"
+              lookupHint={composer}
+              multiline={embedded}
+              rows={2}
+              ariaLabel={t("pieceName")}
+            />
           </Field>
           <Field label={t("composer")}>
-            {embedded ? (
-              <Textarea rows={2} value={composer} aria-label={t("composer")} className="min-h-0 resize-y" onChange={(event) => { setComposer(event.target.value); setReview(null); }} />
-            ) : (
-              <Input value={composer} aria-label={t("composer")} onChange={(event) => { setComposer(event.target.value); setReview(null); }} />
-            )}
+            <AiField
+              value={composer}
+              onChange={(next) => { setComposer(next); setReview(null); }}
+              purpose="composer"
+              lookup="composer"
+              lookupHint={title}
+              multiline={embedded}
+              rows={2}
+              ariaLabel={t("composer")}
+            />
           </Field>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field label={t("playing")}>
               <Input value={duration} onChange={(event) => setDuration(event.target.value)} />
             </Field>
@@ -253,6 +336,54 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved, embedde
               </label>
             )}
           </Field>
+          <CollapsibleCard
+            title={t("pieceNotes")}
+            open={notesOpen}
+            onToggle={() => setNotesOpen((current) => !current)}
+            expandLabel={t("expandCard")}
+            collapseLabel={t("collapseCard")}
+          >
+            <AiField
+              multiline
+              rows={5}
+              value={notes}
+              onChange={setNotes}
+              purpose="links"
+              placeholder={t("pieceNotesPlaceholder")}
+              ariaLabel={t("pieceNotes")}
+            />
+          </CollapsibleCard>
+          <CollapsibleCard
+            title={t("pieceScore")}
+            open={scoreOpen}
+            onToggle={() => setScoreOpen((current) => !current)}
+            expandLabel={t("expandCard")}
+            collapseLabel={t("collapseCard")}
+          >
+            <Input
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={(event) => {
+                setScoreFile(event.target.files?.[0] ?? null);
+                setRemoveScore(false);
+              }}
+            />
+            {scorePath && !scoreFile && (
+              <div className="mt-2 space-y-2">
+                {scoreUrl ? (
+                  <a className="text-sm underline" href={scoreUrl} target="_blank" rel="noreferrer">
+                    {t("openScorePdf")}
+                  </a>
+                ) : (
+                  <p className="text-xs text-muted-foreground">{t("scorePdfAttached")}</p>
+                )}
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <input type="checkbox" checked={removeScore} onChange={(event) => setRemoveScore(event.target.checked)} />
+                  {t("removeScorePdf")}
+                </label>
+              </div>
+            )}
+          </CollapsibleCard>
           <label className="flex items-center justify-between rounded-md border px-3 py-2">
             <span className="text-sm">{t("taught")}</span>
             <Switch checked={taught} onCheckedChange={setTaught} />
@@ -261,18 +392,20 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved, embedde
             <div className="space-y-3 rounded-xl border border-gold/50 bg-gold/10 p-3 text-sm">
               <p className="font-medium">{t("nameReview")}</p>
               {review.title && (
-                <p>
-                  <span className="text-muted-foreground">{t("suggestedTitle")}: </span>
-                  {review.title.canonical}
-                  <span className="mt-1 block text-xs text-muted-foreground">{review.title.note}</span>
-                </p>
+                <NameReviewBlock
+                  label={t("suggestedTitle")}
+                  hit={review.title}
+                  pickLabel={t("useThis")}
+                  onPick={(value) => setTitle(value)}
+                />
               )}
               {review.composer && (
-                <p>
-                  <span className="text-muted-foreground">{t("suggestedComposer")}: </span>
-                  {review.composer.canonical}
-                  <span className="mt-1 block text-xs text-muted-foreground">{review.composer.note}</span>
-                </p>
+                <NameReviewBlock
+                  label={t("suggestedComposer")}
+                  hit={review.composer}
+                  pickLabel={t("useThis")}
+                  onPick={(value) => setComposer(value)}
+                />
               )}
               {review.misses.map((miss) => (
                 <p key={miss} className="text-xs text-muted-foreground">{miss}</p>
@@ -339,6 +472,81 @@ export function PieceForm({ open, onOpenChange, ownerId, piece, onSaved, embedde
       </Dialog>
       {speechEditor}
     </>
+  );
+}
+
+function NameReviewBlock({
+  label,
+  hit,
+  pickLabel,
+  onPick,
+}: {
+  label: string;
+  hit: NameHit;
+  pickLabel: string;
+  onPick: (value: string) => void;
+}) {
+  const options = [hit.canonical, ...hit.suggestions].filter(
+    (item, index, all) => item && all.findIndex((entry) => sameName(entry, item)) === index,
+  );
+  return (
+    <div className="space-y-2">
+      <p>
+        <span className="text-muted-foreground">{label}: </span>
+        {hit.canonical}
+        <span className="mt-1 block text-xs text-muted-foreground">{hit.note}</span>
+      </p>
+      {options.length > 1 && (
+        <div className="flex flex-col gap-1.5">
+          {options.map((item) => (
+            <Button
+              key={item}
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-auto justify-start whitespace-normal px-2 py-1.5 text-start"
+              onClick={() => onPick(item)}
+            >
+              {pickLabel}: {item}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CollapsibleCard({
+  title,
+  open,
+  onToggle,
+  expandLabel,
+  collapseLabel,
+  children,
+}: {
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  expandLabel: string;
+  collapseLabel: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="rounded-xl border bg-background">
+      <button
+        type="button"
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-start"
+        onClick={onToggle}
+        aria-expanded={open}
+      >
+        <span className="text-sm font-medium">{title}</span>
+        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+          {open ? collapseLabel : expandLabel}
+          {open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+        </span>
+      </button>
+      {open && <div className="space-y-2 border-t px-3 py-3">{children}</div>}
+    </div>
   );
 }
 

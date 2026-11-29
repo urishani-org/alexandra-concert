@@ -1,6 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import {
+  accessCodeWasEmailed,
+  accessSignInUrl,
+  generateAccessCode,
+  isAccessCode,
+  readAccessCode,
+  readLastAppEntryAt,
+} from "@/lib/access-code";
 import { inviteLetter, landingPageUrl, resolveConcertInviter } from "@/lib/invite-letter";
 import { isAssignableRole, rolesGrantedByAdmin, type AssignableRole } from "@/lib/roles";
 
@@ -14,6 +22,20 @@ const InviteInput = z.object({
   letterOnly: z.boolean().optional(),
   /** When true, the browser opens a mailto: draft; the server skips Lovable Email. */
   useMailto: z.boolean().optional(),
+  /** Set when the invitation letter that includes the access code was opened for sending. */
+  markAccessCodeEmailed: z.boolean().optional(),
+});
+
+const PrepareInviteInput = z.object({
+  email: z.string().trim().toLowerCase().email(),
+  name: z.string().trim().min(1).max(80),
+  roles: z.array(z.enum(["performer", "manager", "announcer"])).min(1).max(3),
+  origin: z.string().url(),
+  testMode: z.boolean().optional(),
+});
+
+const AccessCodeInput = z.object({
+  id: z.string().trim().min(8).max(10),
 });
 
 export type InviteStep =
@@ -85,6 +107,126 @@ async function deleteAuthUser(userId: string, email?: string | null) {
   }
   const removed = await supabaseAdmin.auth.admin.deleteUser(userId);
   if (removed.error) throw new Error(removed.error.message);
+}
+
+async function listAllAuthUsers() {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const users: {
+    id: string;
+    email?: string;
+    last_sign_in_at?: string | null;
+    app_metadata?: Record<string, unknown>;
+  }[] = [];
+  for (let page = 1; page <= 20; page += 1) {
+    const listed = await supabaseAdmin.auth.admin.listUsers({ page, perPage: 200 });
+    if (listed.error) throw new Error(listed.error.message);
+    for (const user of listed.data.users) {
+      users.push({
+        id: user.id,
+        email: user.email,
+        last_sign_in_at: user.last_sign_in_at ?? null,
+        app_metadata: user.app_metadata as Record<string, unknown> | undefined,
+      });
+    }
+    if (listed.data.users.length < 200) break;
+  }
+  return users;
+}
+
+/** Record that a member successfully entered the app (throttled to limit auth writes). */
+async function touchLastAppEntry(userId: string) {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const current = await supabaseAdmin.auth.admin.getUserById(userId);
+  if (current.error || !current.data.user) return;
+  const meta = (current.data.user.app_metadata ?? {}) as Record<string, unknown>;
+  const prev = readLastAppEntryAt(meta);
+  const prevMs = prev ? Date.parse(prev) : NaN;
+  const now = Date.now();
+  if (Number.isFinite(prevMs) && now - prevMs < 5 * 60 * 1000) return;
+  const { error } = await supabaseAdmin.auth.admin.updateUserById(userId, {
+    app_metadata: { ...meta, last_app_entry_at: new Date(now).toISOString() },
+  });
+  if (error) throw new Error(error.message);
+}
+
+async function ensureAccessCode(userId: string): Promise<string> {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const current = await supabaseAdmin.auth.admin.getUserById(userId);
+  if (current.error || !current.data.user) throw new Error(current.error?.message ?? "User not found.");
+  const user = current.data.user;
+  const existing = readAccessCode(user.app_metadata);
+  if (existing) {
+    const synced = await supabaseAdmin.auth.admin.updateUserById(userId, { password: existing });
+    if (synced.error) throw new Error(synced.error.message);
+    return existing;
+  }
+  const taken = new Set(
+    (await listAllAuthUsers())
+      .map((row) => readAccessCode(row.app_metadata))
+      .filter((code): code is string => Boolean(code)),
+  );
+  let code = generateAccessCode();
+  for (let attempt = 0; attempt < 12 && taken.has(code); attempt += 1) {
+    code = generateAccessCode();
+  }
+  if (taken.has(code)) throw new Error("Could not allocate a unique access code.");
+  const updated = await supabaseAdmin.auth.admin.updateUserById(userId, {
+    password: code,
+    app_metadata: {
+      ...(user.app_metadata ?? {}),
+      access_code: code,
+      access_code_emailed_at: null,
+    },
+  });
+  if (updated.error) throw new Error(updated.error.message);
+  return code;
+}
+
+async function markAccessCodeEmailed(userId: string) {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const current = await supabaseAdmin.auth.admin.getUserById(userId);
+  if (current.error || !current.data.user) throw new Error(current.error?.message ?? "User not found.");
+  const updated = await supabaseAdmin.auth.admin.updateUserById(userId, {
+    app_metadata: {
+      ...(current.data.user.app_metadata ?? {}),
+      access_code_emailed_at: new Date().toISOString(),
+    },
+  });
+  if (updated.error) throw new Error(updated.error.message);
+}
+
+async function findOrCreateInviteUser(input: {
+  email: string;
+  name: string;
+  roles: AssignableRole[];
+}): Promise<{ userId: string; created: boolean }> {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const { data: profile } = await supabaseAdmin.from("profiles").select("id").ilike("email", input.email).maybeSingle();
+  if (profile) return { userId: profile.id, created: false };
+
+  const users = await listAllAuthUsers();
+  const existing = users.find((user) => user.email?.trim().toLowerCase() === input.email);
+  if (existing) return { userId: existing.id, created: false };
+
+  const code = generateAccessCode();
+  const created = await supabaseAdmin.auth.admin.createUser({
+    email: input.email,
+    password: code,
+    email_confirm: true,
+    user_metadata: { full_name: input.name },
+    app_metadata: {
+      roles: input.roles,
+      access_code: code,
+      access_code_emailed_at: null,
+    },
+  });
+  if (created.error || !created.data.user) throw new Error(created.error?.message ?? "Could not create account.");
+  await supabaseAdmin.from("profiles").upsert({
+    id: created.data.user.id,
+    email: input.email,
+    display_name: input.name,
+  });
+  return { userId: created.data.user.id, created: true };
 }
 
 const WriteInput = z.discriminatedUnion("kind", [
@@ -173,7 +315,12 @@ export const claimRoles = createServerFn({ method: "POST" })
         await supabaseAdmin.from("profiles").update({ display_name: name }).eq("id", context.userId);
       }
       const held = await rolesFor(context.userId);
-      if (held.size > 0) return { ok: true as const, allowed: true as const };
+      if (held.size > 0) {
+        // Members always have an access code (alternate sign-in for people who struggle with OAuth).
+        await ensureAccessCode(context.userId);
+        await touchLastAppEntry(context.userId);
+        return { ok: true as const, allowed: true as const };
+      }
       // No invite and no role — remove the account so strangers cannot stay signed in.
       await deleteAuthUser(context.userId, data.user.email);
       return { ok: true as const, allowed: false as const };
@@ -189,6 +336,95 @@ export const canRequestSignIn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const allowed = await emailIsAllowed(data.email);
     return { allowed };
+  });
+
+/** Ensure invitee has an account + access code before the invitation letter is composed. */
+export const prepareInviteAccess = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => parse(PrepareInviteInput, input))
+  .handler(async ({ data, context }) => {
+    await requireAdmin(context.userId);
+    const origin = originOf(data.origin);
+    const uniqueRoles = [...new Set(data.roles)];
+    const primary = uniqueRoles.includes("performer") ? "performer" : uniqueRoles[0]!;
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { error: inviteRowError } = await supabaseAdmin.from("invites").upsert({ email: data.email, role: primary });
+    if (inviteRowError) throw new Error(inviteRowError.message);
+
+    if (data.testMode) {
+      const code = generateAccessCode();
+      return {
+        accessCode: code,
+        accessUrl: accessSignInUrl(origin, code),
+        userId: null as string | null,
+        created: false,
+      };
+    }
+
+    const { userId, created } = await findOrCreateInviteUser({
+      email: data.email,
+      name: data.name,
+      roles: uniqueRoles,
+    });
+    await rememberRoles(userId, uniqueRoles, data.name);
+    await grantRoles(userId, uniqueRoles);
+    await supabaseAdmin.from("profiles").upsert({
+      id: userId,
+      email: data.email,
+      display_name: data.name,
+    });
+    const accessCode = await ensureAccessCode(userId);
+    return {
+      accessCode,
+      accessUrl: accessSignInUrl(origin, accessCode),
+      userId,
+      created,
+    };
+  });
+
+/** Sign in with ?id= access code — returns email+code for client password sign-in. */
+export const redeemAccessCode = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => parse(AccessCodeInput, input))
+  .handler(async ({ data }) => {
+    const code = data.id.trim();
+    if (!isAccessCode(code)) throw new Error("Invalid access code.");
+    const users = await listAllAuthUsers();
+    const match = users.find((user) => readAccessCode(user.app_metadata) === code);
+    const email = match?.email?.trim().toLowerCase() ?? "";
+    if (!match || !email.includes("@")) throw new Error("This access code is not recognized.");
+    const roles = await rolesFor(match.id);
+    if (roles.size === 0) {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const invite = await supabaseAdmin.from("invites").select("email").ilike("email", email).maybeSingle();
+      if (!invite.data && email !== BOOTSTRAP_ADMIN_EMAIL) {
+        throw new Error("This access code is not authorized.");
+      }
+    }
+    // Keep Auth password aligned with the published code.
+    await ensureAccessCode(match.id);
+    return { email, id: code };
+  });
+
+/** Admin view: access codes, letter status, and whether each person has entered the app. */
+export const listAccessCodeStatus = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    await requireAdmin(context.userId);
+    const users = await listAllAuthUsers();
+    return users.map((user) => {
+      const accessCode = readAccessCode(user.app_metadata);
+      const lastAppEntryAt = readLastAppEntryAt(user.app_metadata);
+      const lastSignInAt = user.last_sign_in_at ?? null;
+      const lastEnteredAt = lastAppEntryAt ?? lastSignInAt;
+      return {
+        userId: user.id,
+        email: user.email?.trim().toLowerCase() ?? null,
+        accessCode,
+        emailed: accessCode ? accessCodeWasEmailed(user.app_metadata) : false,
+        hasEntered: Boolean(lastEnteredAt),
+        lastEnteredAt,
+      };
+    });
   });
 
 export const sendInvite = createServerFn({ method: "POST" })
@@ -215,16 +451,21 @@ export const sendInvite = createServerFn({ method: "POST" })
     let userId: string | null = null;
     let created = false;
     let emailed = false;
+    let accessCode: string | null = null;
 
     if (testMode) {
       steps.push({ code: "accountSkippedTest", ok: true });
       steps.push({ code: "signinSkippedTest", ok: true });
+      accessCode = generateAccessCode();
     } else if (letterOnly) {
-      const { data: profile } = await supabaseAdmin.from("profiles").select("id").ilike("email", data.email).maybeSingle();
-      if (profile) {
-        userId = profile.id;
-        steps.push({ code: "accountUpdated", ok: true, email: data.email });
-      }
+      const found = await findOrCreateInviteUser({
+        email: data.email,
+        name: data.name,
+        roles: uniqueRoles,
+      });
+      userId = found.userId;
+      created = found.created;
+      steps.push({ code: "accountUpdated", ok: true, email: data.email });
       // Mailto resend only opens the letter in the browser — skip OTP so rate limits
       // do not hang or block the "send letter again" button.
       if (!data.useMailto) {
@@ -247,20 +488,22 @@ export const sendInvite = createServerFn({ method: "POST" })
         steps.push({ code: "accountCreated", ok: true, email: data.email });
         steps.push({ code: "signinSent", ok: true, email: data.email });
       } else {
-        const { data: profile } = await supabaseAdmin.from("profiles").select("id").ilike("email", data.email).maybeSingle();
-        if (profile) {
-          userId = profile.id;
+        const found = await findOrCreateInviteUser({
+          email: data.email,
+          name: data.name,
+          roles: uniqueRoles,
+        });
+        userId = found.userId;
+        created = found.created;
+        if (!data.useMailto) {
           const otp = await supabaseAdmin.auth.signInWithOtp({
             email: data.email,
             options: { emailRedirectTo: redirectTo },
           });
           emailed = !otp.error;
-          steps.push({ code: "accountUpdated", ok: true, email: data.email });
           steps.push({ code: "signinSent", ok: emailed, email: data.email });
-        } else {
-          steps.push({ code: "accountSaved", ok: true, email: data.email });
-          steps.push({ code: "signinSent", ok: false, email: data.email });
         }
+        steps.push({ code: "accountUpdated", ok: true, email: data.email });
       }
     }
 
@@ -272,6 +515,8 @@ export const sendInvite = createServerFn({ method: "POST" })
         email: data.email,
         display_name: data.name,
       });
+      accessCode = await ensureAccessCode(userId);
+      if (data.markAccessCodeEmailed) await markAccessCodeEmailed(userId);
     }
 
     const status = testMode
@@ -293,6 +538,8 @@ export const sendInvite = createServerFn({ method: "POST" })
         letterTo: null,
         from: null,
         useMailto: true as const,
+        accessCode,
+        accessUrl: accessCode ? accessSignInUrl(originOf(data.origin), accessCode) : null,
       };
     }
 
@@ -300,6 +547,7 @@ export const sendInvite = createServerFn({ method: "POST" })
       supabaseAdmin.from("profiles").select("id, display_name, email"),
       supabaseAdmin.from("user_roles").select("user_id, role"),
     ]);
+    if (!accessCode && userId && !testMode) accessCode = await ensureAccessCode(userId);
     const letter = inviteLetter({
       name: data.name,
       email: data.email,
@@ -307,6 +555,8 @@ export const sendInvite = createServerFn({ method: "POST" })
       landingUrl: landingPageUrl(originOf(data.origin)),
       language: data.language,
       inviter: resolveConcertInviter(profileRows ?? [], roleRows ?? []),
+      accessCode: accessCode ?? undefined,
+      accessUrl: accessCode ? accessSignInUrl(originOf(data.origin), accessCode) : undefined,
     });
     const delivery = await sendInvitationLetters({
       to: data.email,
@@ -317,7 +567,15 @@ export const sendInvite = createServerFn({ method: "POST" })
       language: data.language,
       testMode,
     });
-    return { status, steps: [...steps, ...delivery.steps], ...delivery, useMailto: false as const };
+    if (userId && !testMode && delivery.letterSent) await markAccessCodeEmailed(userId);
+    return {
+      status,
+      steps: [...steps, ...delivery.steps],
+      ...delivery,
+      useMailto: false as const,
+      accessCode,
+      accessUrl: accessCode ? accessSignInUrl(originOf(data.origin), accessCode) : null,
+    };
   });
 
 async function adminEmail(userId: string, claims: { email?: unknown }): Promise<string | null> {
@@ -550,5 +808,123 @@ export const writeProgram = createServerFn({ method: "POST" })
     if (data.patch.start_time !== undefined) patch.start_time = data.patch.start_time;
     const updated = await supabaseAdmin.from("concert_settings").update(patch).eq("id", 1);
     if (updated.error) throw new Error(updated.error.message);
+    return { ok: true as const };
+  });
+
+const LivePlanningInput = z.object({
+  active: z.boolean(),
+});
+
+const LIVE_PLANNING_PATH = "live-planning/state.json";
+
+/** Admin turns shared live planning on or off for everyone on the board. */
+export const setLivePlanning = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => parse(LivePlanningInput, input))
+  .handler(async ({ data, context }) => {
+    await requireAdmin(context.userId);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const state = data.active
+      ? { active: true as const, by: context.userId, at: new Date().toISOString() }
+      : { active: false as const, by: null, at: null };
+    const body = new Blob([JSON.stringify(state)], { type: "application/json" });
+    const { error } = await supabaseAdmin.storage.from("audio").upload(LIVE_PLANNING_PATH, body, {
+      contentType: "application/json",
+      cacheControl: "0",
+      upsert: true,
+    });
+    if (error) throw new Error(error.message);
+    return state;
+  });
+
+export const getLivePlanning = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async () => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data, error } = await supabaseAdmin.storage.from("audio").download(LIVE_PLANNING_PATH);
+    if (error) {
+      if (/not found|404/i.test(error.message)) return { active: false as const, by: null, at: null };
+      throw new Error(error.message);
+    }
+    try {
+      const parsed = JSON.parse(await data.text()) as { active?: boolean; by?: string | null; at?: string | null };
+      return {
+        active: Boolean(parsed.active),
+        by: typeof parsed.by === "string" ? parsed.by : null,
+        at: typeof parsed.at === "string" ? parsed.at : null,
+      };
+    } catch {
+      return { active: false as const, by: null, at: null };
+    }
+  });
+
+const PieceFields = z.object({
+  title: z.string().trim().min(1).max(200),
+  composer: z.string().trim().max(200),
+  duration_sec: z.number().int().min(0).max(24 * 60 * 60),
+  announce_sec: z.number().int().min(0).max(60 * 60),
+  applause_sec: z.number().int().min(0).max(60 * 60),
+  announcement: z.string().max(8000),
+  links: z.array(z.string().max(2000)).max(40),
+  taught_by_alexandra: z.boolean(),
+  audio_path: z.string().nullable(),
+});
+
+const SavePieceInput = z.object({
+  id: z.string().uuid().nullable(),
+  ownerId: z.string().uuid(),
+  fields: PieceFields,
+});
+
+const DeletePieceInput = z.object({
+  id: z.string().uuid(),
+});
+
+async function mayEditPiece(userId: string, ownerId: string) {
+  if (userId === ownerId) return true;
+  const roles = await rolesFor(userId);
+  return roles.has("admin") || roles.has("manager");
+}
+
+/** Owner, admin, or manager can create/update a piece (admin can try AI name fixes on any list). */
+export const savePiece = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => parse(SavePieceInput, input))
+  .handler(async ({ data, context }) => {
+    if (!(await mayEditPiece(context.userId, data.ownerId))) {
+      throw new Error("You cannot edit this piece list.");
+    }
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    if (data.id) {
+      const existing = await supabaseAdmin.from("pieces").select("id, owner_id").eq("id", data.id).maybeSingle();
+      if (existing.error) throw new Error(existing.error.message);
+      if (!existing.data) throw new Error("Piece not found.");
+      if (existing.data.owner_id !== data.ownerId) throw new Error("Piece owner mismatch.");
+      const updated = await supabaseAdmin.from("pieces").update(data.fields).eq("id", data.id);
+      if (updated.error) throw new Error(updated.error.message);
+      return { id: data.id };
+    }
+    const inserted = await supabaseAdmin
+      .from("pieces")
+      .insert({ ...data.fields, owner_id: data.ownerId, position: Date.now() % 1e9 })
+      .select("id")
+      .single();
+    if (inserted.error) throw new Error(inserted.error.message);
+    return { id: inserted.data.id as string };
+  });
+
+export const deletePiece = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => parse(DeletePieceInput, input))
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const existing = await supabaseAdmin.from("pieces").select("id, owner_id").eq("id", data.id).maybeSingle();
+    if (existing.error) throw new Error(existing.error.message);
+    if (!existing.data) return { ok: true as const };
+    if (!(await mayEditPiece(context.userId, existing.data.owner_id))) {
+      throw new Error("You cannot remove this piece.");
+    }
+    const removed = await supabaseAdmin.from("pieces").delete().eq("id", data.id);
+    if (removed.error) throw new Error(removed.error.message);
     return { ok: true as const };
   });

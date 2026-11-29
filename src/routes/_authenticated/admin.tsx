@@ -10,6 +10,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
   discardInvite,
+  listAccessCodeStatus,
+  prepareInviteAccess,
   purgeUninvited,
   removePerson,
   sendInvite,
@@ -108,6 +110,8 @@ function InvitationPreview({
   inviter,
   testMode,
   sending,
+  accessCode,
+  accessUrl,
   onCancel,
   onSend,
   previewLabel,
@@ -122,6 +126,8 @@ function InvitationPreview({
   inviter: ConcertInviter;
   testMode: boolean;
   sending: boolean;
+  accessCode?: string;
+  accessUrl?: string;
   onCancel: () => void;
   onSend: () => void;
   previewLabel: string;
@@ -129,7 +135,7 @@ function InvitationPreview({
   sendLabel: string;
 }) {
   const landingUrl = landingPageUrl(window.location.origin);
-  const letter = inviteLetter({ name, email, roles, landingUrl, language, inviter });
+  const letter = inviteLetter({ name, email, roles, landingUrl, language, inviter, accessCode, accessUrl });
   const rtl = language === "he";
   const deliverTo = testMode ? adminEmail || "—" : email;
   const copyLine = testMode ? null : adminEmail || "—";
@@ -166,7 +172,7 @@ function InvitationPreview({
 
 function AdminPage() {
   const { user } = Route.useRouteContext();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const refresh = useInvalidate();
   const roles = useRoles();
   const profiles = useProfiles();
@@ -183,8 +189,13 @@ function AdminPage() {
   const [sending, setSending] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [report, setReport] = useState<InviteStep[] | null>(null);
+  const [draftAccess, setDraftAccess] = useState<{ accessCode: string; accessUrl: string } | null>(null);
   const adminAddress = user.email?.trim().toLowerCase() ?? "";
   const concertInviter = resolveConcertInviter(profiles.data ?? [], roles.data ?? []);
+  const accessCodes = useQuery({
+    queryKey: ["access-codes"],
+    queryFn: () => listAccessCodeStatus(),
+  });
 
   const isAdmin = (roles.data ?? []).some((role) => role.user_id === user.id && role.role === "admin");
   if (roles.isLoading) return null;
@@ -203,16 +214,35 @@ function AdminPage() {
     return { address, person };
   }
 
-  function openReview() {
-    if (!formReady()) return;
+  async function openReview() {
+    const ready = formReady();
+    if (!ready) return;
     setLetterOnly(false);
-    setReviewing(true);
+    setSending(true);
+    try {
+      const prep = await prepareInviteAccess({
+        data: {
+          email: ready.address,
+          name: ready.person,
+          roles: picked,
+          origin: window.location.origin,
+          testMode,
+        },
+      });
+      setDraftAccess({ accessCode: prep.accessCode, accessUrl: prep.accessUrl });
+      setReviewing(true);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("inviteFailed"));
+    } finally {
+      setSending(false);
+    }
   }
 
   function openInviteMailto(
     address: string,
     person: string,
     roles: AssignableRole[],
+    access?: { accessCode: string; accessUrl: string },
   ): InviteStep {
     if (testMode && !adminAddress) {
       return { code: "mailtoFailed", ok: false, email: address };
@@ -224,6 +254,8 @@ function AdminPage() {
       landingUrl: landingPageUrl(window.location.origin),
       language: letterLang,
       inviter: concertInviter,
+      accessCode: access?.accessCode,
+      accessUrl: access?.accessUrl,
     });
     const prefix = testMode ? (letterLang === "he" ? "ניסוי: " : "TEST: ") : "";
     const to = testMode ? adminAddress : address;
@@ -266,8 +298,21 @@ function AdminPage() {
     const { address, person, roles, onlyLetter } = input;
     setSending(true);
     try {
-      // Open the draft first, still inside the click turn (no await yet).
-      const mailStep = openInviteMailto(address, person, roles);
+      // Need the access code in the letter before opening mail.
+      const prep = await prepareInviteAccess({
+        data: {
+          email: address,
+          name: person,
+          roles,
+          origin: window.location.origin,
+          testMode,
+        },
+      });
+      setDraftAccess({ accessCode: prep.accessCode, accessUrl: prep.accessUrl });
+      const mailStep = openInviteMailto(address, person, roles, {
+        accessCode: prep.accessCode,
+        accessUrl: prep.accessUrl,
+      });
       if (!mailStep.ok) {
         toast.error(fill(t("inviteStepMailtoFailed"), { email: address }));
         setReport([mailStep]);
@@ -284,6 +329,7 @@ function AdminPage() {
           testMode,
           letterOnly: onlyLetter,
           useMailto: true,
+          markAccessCodeEmailed: true,
         },
       });
       const key = result.status === "invited" ? "invited" : result.status === "updated" ? "inviteUpdated" : "inviteNoEmail";
@@ -295,7 +341,8 @@ function AdminPage() {
       }
       setReviewing(false);
       setLetterOnly(false);
-      refresh("invites", "roles", "profiles");
+      setDraftAccess(null);
+      refresh("invites", "roles", "profiles", "access-codes");
     } catch (error) {
       const primary = roles.includes("performer") ? "performer" : roles[0]!;
       const { error: fallback } = await supabase.from("invites").upsert({ email: address, role: primary });
@@ -465,9 +512,12 @@ function AdminPage() {
               inviter={concertInviter}
               testMode={testMode}
               sending={sending}
+              accessCode={draftAccess?.accessCode}
+              accessUrl={draftAccess?.accessUrl}
               onCancel={() => {
                 setReviewing(false);
                 setLetterOnly(false);
+                setDraftAccess(null);
               }}
               onSend={invite}
               previewLabel={fill(t(testMode ? "invitePreviewTest" : "invitePreview"), {
@@ -535,17 +585,64 @@ function AdminPage() {
             const mine = (roles.data ?? []).filter((role) => role.user_id === profile.id);
             const admin = mine.some((role) => role.role === "admin");
             const selfRegistered = !admin && mine.length === 0;
+            const access = (accessCodes.data ?? []).find((row) => row.userId === profile.id);
+            const codePending = Boolean(access?.accessCode && !access.emailed);
+            const hasEntered = Boolean(access?.hasEntered);
+            const lastEnteredLabel = access?.lastEnteredAt
+              ? fill(t("lastEnteredApp"), {
+                  when: new Intl.DateTimeFormat(lang === "he" ? "he-IL" : "en-GB", {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  }).format(new Date(access.lastEnteredAt)),
+                })
+              : null;
             const assignable = ASSIGNABLE_ROLES.filter((role) => mine.some((item) => item.role === role));
             const address = profile.email?.trim().toLowerCase() ?? "";
             const label = profile.display_name?.trim() || address || profile.id;
             return (
               <li key={profile.id} className={cn("py-3", selfRegistered && "bg-destructive/5")}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="font-medium">{profile.display_name} <span className="text-sm font-normal text-muted-foreground">{profile.email}</span></div>
-                    {selfRegistered && (
-                      <p className="mt-0.5 text-xs text-destructive">{t("selfRegistered")}</p>
+                  <div className="flex items-start gap-2">
+                    {codePending && (
+                      <button
+                        type="button"
+                        className="relative mt-0.5 size-7 shrink-0 overflow-hidden rounded-sm border border-amber-500/60 bg-amber-100 text-amber-950"
+                        title={t("accessCodePending")}
+                        aria-label={t("accessCodePending")}
+                        onClick={() => {
+                          window.alert(
+                            `${t("accessCodePending")}\n${fill(t("accessCodeShow"), { code: access?.accessCode ?? "" })}`,
+                          );
+                        }}
+                      >
+                        <span
+                          aria-hidden
+                          className="pointer-events-none absolute inset-0 bg-[linear-gradient(135deg,transparent_42%,#f59e0b_42%,#f59e0b_58%,transparent_58%)] opacity-80"
+                        />
+                        <span className="relative text-sm font-bold">!</span>
+                      </button>
                     )}
+                    <div>
+                      <div className="font-medium">{profile.display_name} <span className="text-sm font-normal text-muted-foreground">{profile.email}</span></div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={cn(
+                            "rounded-md px-2 py-0.5 text-xs",
+                            hasEntered
+                              ? "bg-emerald-100 text-emerald-900"
+                              : "bg-muted text-muted-foreground",
+                          )}
+                        >
+                          {hasEntered ? t("hasEnteredApp") : t("neverEnteredApp")}
+                        </span>
+                        {lastEnteredLabel && (
+                          <span className="text-xs text-muted-foreground">{lastEnteredLabel}</span>
+                        )}
+                      </div>
+                      {selfRegistered && (
+                        <p className="mt-0.5 text-xs text-destructive">{t("selfRegistered")}</p>
+                      )}
+                    </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {address && !admin && (

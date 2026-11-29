@@ -5,11 +5,15 @@ import { lovable } from "@/integrations/lovable/index";
 import { supabase } from "@/integrations/supabase/client";
 import { LanguageToggle } from "@/components/concert/LanguageToggle";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { isAccessCode } from "@/lib/access-code";
+import { redeemAccessCode } from "@/lib/concert.functions";
 import { useI18n } from "@/lib/i18n";
 
 export const Route = createFileRoute("/auth")({
   validateSearch: (search: Record<string, unknown>) => ({
     denied: search.denied === true || search.denied === "true" || search.denied === "1",
+    id: typeof search.id === "string" ? search.id.trim() : undefined,
   }),
   head: () => ({
     meta: [
@@ -39,8 +43,9 @@ function MicrosoftLogo() {
 function AuthPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const { denied } = Route.useSearch();
-  const [busy, setBusy] = useState<Provider | null>(null);
+  const { denied, id: idFromUrl } = Route.useSearch();
+  const [busy, setBusy] = useState<Provider | "code" | null>(null);
+  const [accessCode, setAccessCode] = useState(idFromUrl ?? "");
 
   useEffect(() => {
     if (denied) toast.error(t("signInDenied"));
@@ -48,9 +53,40 @@ function AuthPage() {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
-      if (data.session) navigate({ to: "/concert", replace: true });
+      if (data.session && !idFromUrl) navigate({ to: "/concert", replace: true });
     });
-  }, [navigate]);
+  }, [navigate, idFromUrl]);
+
+  useEffect(() => {
+    if (!idFromUrl || !isAccessCode(idFromUrl)) return;
+    void signInWithAccessCode(idFromUrl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once for URL id
+  }, [idFromUrl]);
+
+  async function signInWithAccessCode(code: string) {
+    const trimmed = code.trim();
+    if (!isAccessCode(trimmed)) {
+      toast.error(t("accessCodeFailed"));
+      return;
+    }
+    setBusy("code");
+    try {
+      const redeemed = await redeemAccessCode({ data: { id: trimmed } });
+      const { error } = await supabase.auth.signInWithPassword({
+        email: redeemed.email,
+        password: redeemed.id,
+      });
+      if (error) {
+        toast.error(error.message || t("accessCodeFailed"));
+        setBusy(null);
+        return;
+      }
+      navigate({ to: "/concert", replace: true });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("accessCodeFailed"));
+      setBusy(null);
+    }
+  }
 
   async function signIn(p: Provider) {
     setBusy(p);
@@ -84,6 +120,26 @@ function AuthPage() {
           </Button>
           <Button variant="apple" size="provider" disabled={!!busy} onClick={() => signIn("apple")}>
             {t("continueApple")}
+          </Button>
+        </div>
+        <p className="my-4 text-xs uppercase tracking-[0.2em] text-muted-foreground">{t("accessCodeSignIn")}</p>
+        <div className="flex flex-col gap-2">
+          <Input
+            value={accessCode}
+            onChange={(event) => setAccessCode(event.target.value)}
+            placeholder={t("accessCodePlaceholder")}
+            autoComplete="one-time-code"
+            spellCheck={false}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void signInWithAccessCode(accessCode);
+            }}
+          />
+          <Button
+            variant="outline"
+            disabled={!!busy}
+            onClick={() => void signInWithAccessCode(accessCode)}
+          >
+            {busy === "code" ? t("accessCodeSigningIn") : t("accessCodeSignIn")}
           </Button>
         </div>
       </div>

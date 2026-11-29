@@ -1,14 +1,17 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LogOut, Sparkles, Users, Volume2, VolumeX } from "lucide-react";
+import { LogOut, Radio, Sparkles, Users, Volume2, VolumeX } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { LanguageToggle } from "@/components/concert/LanguageToggle";
+import { deletePiece, getLivePlanning, setLivePlanning } from "@/lib/concert.functions";
 import { usePieces, useProfiles, useProgram, useRoles, useSettings, useInvalidate, type Piece, type ProgramItem, type Settings } from "@/lib/data";
+import { useIsPhone } from "@/hooks/use-mobile";
 import { useI18n } from "@/lib/i18n";
 import { buildDemo, describeDemo, type DemoBoard } from "@/lib/demo-concert";
+import { broadcastLiveProgramChange, subscribeLivePlanning } from "@/lib/live-planning";
 import { fill } from "@/lib/messages";
 import { canEditOthersPieces, canManageProgram } from "@/lib/roles";
 import { legacyOpening, publishedOpening, readOpening, type OpeningRecord } from "@/lib/opening";
@@ -53,6 +56,7 @@ export const Route = createFileRoute("/_authenticated/concert")({
 function ConcertPage() {
   const { user } = Route.useRouteContext();
   const { lang, t } = useI18n();
+  const isPhone = useIsPhone();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const refresh = useInvalidate();
@@ -81,14 +85,21 @@ function ConcertPage() {
   const [demo, setDemo] = useState<DemoBoard | null>(null);
   const [speaking, setSpeaking] = useState(false);
   const [spoken, setSpoken] = useState<string | null>(null);
+  const [liveBusy, setLiveBusy] = useState(false);
   const boardRef = useRef<HTMLDivElement>(null);
+  const livePlanning = useQuery({
+    queryKey: ["live-planning"],
+    queryFn: () => getLivePlanning(),
+    refetchInterval: 8000,
+  });
+  const liveActive = Boolean(livePlanning.data?.active) && !demo;
 
   const myRoles = (roles.data ?? []).filter((role) => role.user_id === user.id).map((role) => role.role);
   const isAdmin = myRoles.includes("admin");
   const canManage = canManageProgram(myRoles);
   const canEditAnyPiece = canEditOthersPieces(myRoles);
   const canAnnounce = myRoles.includes("announcer");
-  const viaServer = canManage && !isAdmin && !myRoles.includes("manager");
+  const viaServer = (canManage && !isAdmin && !myRoles.includes("manager")) || liveActive;
   const active = versions.data?.active ?? null;
   const activeOpening = openingVersions.data?.active ?? null;
   const displayed = active ? toProgramItems(active.items) : (program.data ?? []);
@@ -167,8 +178,8 @@ function ConcertPage() {
 
   async function mirror(items: ProgramItem[], opening?: string) {
     try {
-      await syncProgramItems(items, viaServer);
-      if (opening !== undefined) await syncOpening(opening, viaServer);
+      await syncProgramItems(items, viaServer, liveActive);
+      if (opening !== undefined) await syncOpening(opening, viaServer, liveActive);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
     }
@@ -176,7 +187,15 @@ function ConcertPage() {
   }
 
   async function saveItems(next: ProgramItem[]) {
-    if (!active) return;
+    if (!active) {
+      try {
+        await syncProgramItems(next, true, liveActive);
+        refresh("program");
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : t("couldNotSave"));
+      }
+      return;
+    }
     try {
       await updateVersion(active.id, {
         items: snapshotItems(next),
@@ -187,6 +206,29 @@ function ConcertPage() {
       toast.error(error instanceof Error ? error.message : t("couldNotSaveVersion"));
     }
   }
+
+  async function toggleLivePlanning() {
+    if (!isAdmin) return;
+    setLiveBusy(true);
+    try {
+      const next = await setLivePlanning({ data: { active: !liveActive } });
+      qc.setQueryData(["live-planning"], next);
+      await broadcastLiveProgramChange();
+      toast.success(next.active ? t("livePlanningOn") : t("livePlanningOff"));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("couldNotSave"));
+    } finally {
+      setLiveBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!liveActive) return;
+    return subscribeLivePlanning({
+      onProgram: () => refresh("program", "settings", "pieces"),
+      onLiveState: () => refresh("live-planning"),
+    });
+  }, [liveActive, refresh]);
 
   async function saveOpening(next: OpeningRecord) {
     const published = publishedOpening(next);
@@ -353,7 +395,7 @@ function ConcertPage() {
   const left = boardPerformers.slice(0, half);
   const right = boardPerformers.slice(half);
 
-  const listFor = (perf: (typeof performers)[number]) => (
+  const listFor = (perf: (typeof boardPerformers)[number]) => (
     <PerformerList
       key={perf.id}
       performer={perf}
@@ -375,9 +417,12 @@ function ConcertPage() {
           });
           return;
         }
-        const { error } = await supabase.from("pieces").delete().eq("id", piece.id);
-        if (error) toast.error(error.message);
-        refresh("pieces", "program");
+        try {
+          await deletePiece({ data: { id: piece.id } });
+          refresh("pieces", "program");
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : t("couldNotSave"));
+        }
       }}
       onSaved={() => refresh("pieces")}
       onToProgram={async (piece) => {
@@ -396,7 +441,7 @@ function ConcertPage() {
           });
           return;
         }
-        if (active) {
+        if (active || liveActive) {
           const item: ProgramItem = {
             id: crypto.randomUUID(),
             position: displayed.length,
@@ -421,14 +466,57 @@ function ConcertPage() {
 
   const meIsListed = performers.some((performer) => performer.id === user.id);
 
+  const programColumn = boardSettings && (
+    <ProgramColumn
+      items={boardItems}
+      pieces={boardPieceMap}
+      profiles={boardProfiles}
+      settings={boardSettings}
+      canManage={Boolean(demo) || canManage}
+      canAnnounce={Boolean(demo) || canAnnounce}
+      roles={myRoles}
+      hovered={hovered}
+      setHovered={setHovered}
+      refresh={refresh}
+      onItems={demo ? async (next) => { setDemo((current) => current && { ...current, items: next }); } : active || liveActive ? saveItems : undefined}
+      opening={demo ? demo.opening : currentOpening}
+      onSaveOpening={demo ? async (next) => { setDemo((current) => current && { ...current, opening: next }); } : openingVersions.isSuccess ? saveOpening : undefined}
+      {...(demo ? { onSettings: (patch: Partial<Settings>) => setDemo((current) => current && { ...current, settings: { ...current.settings, ...patch } }) } : {})}
+      userId={user.id}
+      isAdmin={isAdmin}
+      livePlanning={liveActive}
+      {...(!demo
+        ? {
+            versions: versions.data?.index ?? { activeId: null, versions: [] },
+            activeVersion: active,
+            onCreateVersion: createNamedVersion,
+            onSelectVersion: selectVersion,
+            onRenameVersion: renameVersion,
+            onDiscardVersion: removeVersion,
+            ...(openingVersions.isSuccess
+              ? {
+                  openingVersions: openingVersions.data.index,
+                  activeOpeningVersion: activeOpening,
+                  onCreateOpeningVersion: createNamedOpening,
+                  onSelectOpeningVersion: selectOpening,
+                  onRenameOpeningVersion: renameOpening,
+                  onDiscardOpeningVersion: removeOpening,
+                }
+              : {}),
+          }
+        : {})}
+      serverWrites={viaServer}
+    />
+  );
+
   return (
-    <main className="min-h-screen px-4 py-6 lg:px-8">
+    <main className="min-h-screen max-w-[100vw] overflow-x-clip px-3 py-5 sm:px-4 sm:py-6 lg:px-8">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <p className="text-[11px] uppercase tracking-[0.3em] text-muted-foreground">{t("planning")}</p>
           <h1 className="text-2xl">{t("concertTitle")}</h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
           <LanguageToggle />
           <Button
             variant={demo ? "default" : "outline"}
@@ -446,6 +534,17 @@ function ConcertPage() {
           {!meIsListed && (
             <Button variant="outline" size="sm" onClick={() => setForm({ owner: user.id, piece: null })}>{t("startMyList")}</Button>
           )}
+          {isAdmin && !demo && (
+            <Button
+              variant={liveActive ? "default" : "outline"}
+              size="sm"
+              disabled={liveBusy}
+              onClick={() => void toggleLivePlanning()}
+              title={t("livePlanningHelp")}
+            >
+              <Radio /> {liveActive ? t("livePlanningStop") : t("livePlanningStart")}
+            </Button>
+          )}
           {isAdmin && (
             <Button asChild variant="ghost" size="sm"><Link to="/admin"><Users /> {t("people")}</Link></Button>
           )}
@@ -453,6 +552,13 @@ function ConcertPage() {
           <Button variant="ghost" size="icon" title={t("signOut")} onClick={signOut}><LogOut /></Button>
         </div>
       </header>
+
+      {liveActive && (
+        <div className="mb-4 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm">
+          <p className="font-medium">{t("livePlanningBanner")}</p>
+          <p className="mt-1 text-muted-foreground">{t("livePlanningHelp")}</p>
+        </div>
+      )}
 
       {spoken && (
         <div className="mb-4 rounded-xl border bg-paper p-4">
@@ -485,54 +591,19 @@ function ConcertPage() {
           <p className="text-sm leading-relaxed">{spoken}</p>
         </div>
       )}
-      <div ref={boardRef} className="relative grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1fr)] lg:gap-16">
-        <div className="space-y-6">{left.map(listFor)}</div>
-        <div className="lg:order-none">
-          {boardSettings && (
-            <ProgramColumn
-              items={boardItems}
-              pieces={boardPieceMap}
-              profiles={boardProfiles}
-              settings={boardSettings}
-              canManage={Boolean(demo) || canManage}
-              canAnnounce={Boolean(demo) || canAnnounce}
-              roles={myRoles}
-              hovered={hovered}
-              setHovered={setHovered}
-              refresh={refresh}
-              onItems={demo ? async (next) => { setDemo((current) => current && { ...current, items: next }); } : active ? saveItems : undefined}
-              opening={demo ? demo.opening : currentOpening}
-              onSaveOpening={demo ? async (next) => { setDemo((current) => current && { ...current, opening: next }); } : openingVersions.isSuccess ? saveOpening : undefined}
-              {...(demo ? { onSettings: (patch: Partial<Settings>) => setDemo((current) => current && { ...current, settings: { ...current.settings, ...patch } }) } : {})}
-              userId={user.id}
-              isAdmin={isAdmin}
-              {...(!demo
-                ? {
-                    versions: versions.data?.index ?? { activeId: null, versions: [] },
-                    activeVersion: active,
-                    onCreateVersion: createNamedVersion,
-                    onSelectVersion: selectVersion,
-                    onRenameVersion: renameVersion,
-                    onDiscardVersion: removeVersion,
-                    ...(openingVersions.isSuccess
-                      ? {
-                          openingVersions: openingVersions.data.index,
-                          activeOpeningVersion: activeOpening,
-                          onCreateOpeningVersion: createNamedOpening,
-                          onSelectOpeningVersion: selectOpening,
-                          onRenameOpeningVersion: renameOpening,
-                          onDiscardOpeningVersion: removeOpening,
-                        }
-                      : {}),
-                  }
-                : {})}
-              serverWrites={viaServer}
-            />
-          )}
+      {isPhone ? (
+        <div ref={boardRef} className="relative grid w-full min-w-0 gap-5">
+          <div className="min-w-0">{programColumn}</div>
+          <div className="min-w-0 space-y-5">{boardPerformers.map(listFor)}</div>
         </div>
-        <div className="space-y-6">{right.map(listFor)}</div>
-        <Arrows container={boardRef} hovered={hovered} deps={[boardPieces, boardItems, boardPerformers.length]} />
-      </div>
+      ) : (
+        <div ref={boardRef} className="relative grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1fr)] lg:gap-16">
+          <div className="min-w-0 space-y-6">{left.map(listFor)}</div>
+          <div className="min-w-0 lg:order-none">{programColumn}</div>
+          <div className="min-w-0 space-y-6">{right.map(listFor)}</div>
+          <Arrows container={boardRef} hovered={hovered} deps={[boardPieces, boardItems, boardPerformers.length]} />
+        </div>
+      )}
 
       {form && (
         <PieceForm

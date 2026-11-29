@@ -10,9 +10,11 @@ import { clockAt, computeTimeline, fmtDuration, parseDuration } from "@/lib/time
 import { suggestProgramOrder } from "@/lib/ai.functions";
 import { writeProgram } from "@/lib/concert.functions";
 import { useI18n } from "@/lib/i18n";
+import { broadcastLiveProgramChange } from "@/lib/live-planning";
 import { fill, programPieceCount } from "@/lib/messages";
 import { canChangeOpeningPhase, canEditOpening, publishedOpening, type OpeningRecord } from "@/lib/opening";
 import { isPermutation } from "@/lib/roles";
+import { syncProgramItems } from "@/lib/sync-program";
 import { markAiOff, useAiReady } from "./AiAssist";
 import { TextEditDialog } from "./TextEditDialog";
 import { PieceDetails } from "./PieceDetails";
@@ -48,6 +50,8 @@ type Props = {
   onRenameOpeningVersion?: (name: string) => Promise<void>;
   onDiscardOpeningVersion?: (id: string) => Promise<void>;
   serverWrites?: boolean;
+  /** When true, every program edit is written through the server and broadcast live. */
+  livePlanning?: boolean;
   onSettings?: (patch: Partial<Settings>) => void;
 };
 
@@ -80,6 +84,7 @@ export function ProgramColumn({
   onRenameOpeningVersion,
   onDiscardOpeningVersion,
   serverWrites,
+  livePlanning = false,
   onSettings,
 }: Props) {
   const { lang, t } = useI18n();
@@ -105,10 +110,11 @@ export function ProgramColumn({
   const rowById = new Map(rows.map((row) => [row.itemId, row]));
 
   async function updateSettings(patch: Partial<Settings>) {
-    if (serverWrites) {
+    if (serverWrites || livePlanning) {
       const { id: _id, ...rest } = patch;
       try {
         await writeProgram({ data: { kind: "settings", patch: rest } });
+        if (livePlanning) await broadcastLiveProgramChange();
       } catch (error) {
         toast.error(error instanceof Error ? error.message : t("couldNotSave"));
       }
@@ -125,21 +131,12 @@ export function ProgramColumn({
       await onItems(next);
       return;
     }
-    const nextIds = new Set(next.map((item) => item.id));
-    const removed = items.filter((item) => !nextIds.has(item.id));
-    await Promise.all([
-      ...removed.map((item) => supabase.from("program_items").delete().eq("id", item.id)),
-      ...next.map((item, index) =>
-        items.some((current) => current.id === item.id)
-          ? supabase.from("program_items").update({ position: index, break_minutes: item.break_minutes }).eq("id", item.id)
-          : supabase.from("program_items").insert({
-              kind: item.kind,
-              piece_id: item.piece_id,
-              break_minutes: item.break_minutes,
-              position: index,
-            }),
-      ),
-    ]);
+    try {
+      await syncProgramItems(next, Boolean(serverWrites), livePlanning);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("couldNotSave"));
+      return;
+    }
     refresh("program");
   }
 
@@ -232,14 +229,14 @@ export function ProgramColumn({
   const pieceCount = items.filter((item) => item.kind !== "break").length;
 
   return (
-    <section className="relative z-20 rounded-2xl border-2 border-primary/15 bg-paper p-5 shadow-soft">
+    <section className="relative z-20 min-w-0 rounded-2xl border-2 border-primary/15 bg-paper p-4 shadow-soft sm:p-5">
       <header className="text-center">
         <p className="text-[11px] uppercase tracking-[0.3em] text-muted-foreground">{t("theProgram")}</p>
         <h2 className="text-3xl">{t("programTitle")}</h2>
         <div className="mx-auto mt-3 h-px w-16 bg-gold" />
       </header>
 
-      <div className="mt-4 grid grid-cols-3 gap-2 text-xs">
+      <div className="mt-4 grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
         <Setting label={t("startsAt")} value={settings.start_time} editable={canManage} onSave={(value) => /^\d{1,2}:\d{2}$/.test(value) && (onSettings ? onSettings({ start_time: value }) : updateSettings({ start_time: value }))} />
         <Setting label={t("changeover")} value={fmtDuration(settings.changeover_sec)} editable={canManage} onSave={(value) => { const seconds = parseDuration(value); if (seconds === null) return; if (onSettings) onSettings({ changeover_sec: seconds }); else updateSettings({ changeover_sec: seconds }); }} />
         <div className="rounded-lg bg-primary px-2 py-1.5 text-center text-primary-foreground">
