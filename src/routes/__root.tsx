@@ -124,12 +124,27 @@ function RootComponent() {
   const router = useRouter();
 
   useEffect(() => {
+    const pending = new Set<ReturnType<typeof setTimeout>>();
     const { data } = supabase.auth.onAuthStateChange((event) => {
       if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
-      router.invalidate();
-      if (event !== "SIGNED_OUT") queryClient.invalidateQueries();
+      // Run outside Auth's callback lock. A full-page OAuth return can establish
+      // its session after the sign-in page's initial getSession check has run.
+      const timer = setTimeout(() => {
+        pending.delete(timer);
+        if (event === "SIGNED_IN" && router.state.location.pathname === "/auth" &&
+            !new URLSearchParams(router.state.location.searchStr).get("id")) {
+          void router.navigate({ to: "/concert", replace: true });
+        } else {
+          void router.invalidate();
+        }
+        if (event !== "SIGNED_OUT") void queryClient.invalidateQueries();
+      }, 0);
+      pending.add(timer);
     });
-    return () => data.subscription.unsubscribe();
+    return () => {
+      data.subscription.unsubscribe();
+      pending.forEach(clearTimeout);
+    };
   }, [router, queryClient]);
 
   return (
