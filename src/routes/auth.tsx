@@ -11,9 +11,9 @@ import { redeemAccessCode } from "@/lib/concert.functions";
 import { useI18n } from "@/lib/i18n";
 
 export const Route = createFileRoute("/auth")({
-  validateSearch: (search: Record<string, unknown>) => ({
-    denied: search.denied === true || search.denied === "true" || search.denied === "1",
-    id: typeof search.id === "string" ? search.id.trim() : undefined,
+  validateSearch: (search: Record<string, unknown>): { denied?: boolean; id?: string | undefined } => ({
+    denied: search["denied"] === true || search["denied"] === "true" || search["denied"] === "1",
+    id: typeof search["id"] === "string" ? search["id"].trim() : undefined,
   }),
   head: () => ({
     meta: [
@@ -21,6 +21,8 @@ export const Route = createFileRoute("/auth")({
       { name: "description", content: "Sign in to plan the Alexandra Memorial Concert program." },
       { property: "og:title", content: "Sign in — Alexandra Memorial Concert" },
       { property: "og:description", content: "Sign in to plan the Alexandra Memorial Concert program." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
   component: AuthPage,
@@ -46,15 +48,23 @@ function AuthPage() {
   const { denied, id: idFromUrl } = Route.useSearch();
   const [busy, setBusy] = useState<Provider | "code" | null>(null);
   const [accessCode, setAccessCode] = useState(idFromUrl ?? "");
+  const [signInError, setSignInError] = useState<string | null>(null);
+
+  function showSignInError(error: unknown, fallback: string) {
+    const message = error instanceof Error && error.message ? error.message : fallback;
+    setSignInError(message);
+    toast.error(message);
+  }
 
   useEffect(() => {
     if (denied) toast.error(t("signInDenied"));
   }, [denied, t]);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session && !idFromUrl) navigate({ to: "/concert", replace: true });
-    });
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (error) throw error;
+      if (data.session && !idFromUrl) void navigate({ to: "/concert", replace: true });
+    }).catch((error: unknown) => showSignInError(error, t("signInFailed")));
   }, [navigate, idFromUrl]);
 
   useEffect(() => {
@@ -64,9 +74,11 @@ function AuthPage() {
   }, [idFromUrl]);
 
   async function signInWithAccessCode(code: string) {
+    if (busy) return;
+    setSignInError(null);
     const trimmed = code.trim();
     if (!isAccessCode(trimmed)) {
-      toast.error(t("accessCodeFailed"));
+      showSignInError(null, t("accessCodeFailed"));
       return;
     }
     setBusy("code");
@@ -77,30 +89,38 @@ function AuthPage() {
         password: redeemed.id,
       });
       if (error) {
-        toast.error(error.message || t("accessCodeFailed"));
-        setBusy(null);
-        return;
+        throw error;
       }
-      navigate({ to: "/concert", replace: true });
+      await navigate({ to: "/concert", replace: true });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("accessCodeFailed"));
+      showSignInError(error, t("accessCodeFailed"));
+    } finally {
       setBusy(null);
     }
   }
 
   async function signIn(p: Provider) {
+    if (busy) return;
+    setSignInError(null);
     setBusy(p);
     // OAuth email is unknown until return; uninvited accounts are removed in claimRoles.
-    const result = await lovable.auth.signInWithOAuth(p, {
-      redirect_uri: window.location.origin + "/auth",
-    });
-    if (result.error) {
-      toast.error(t("signInFailed"));
+    try {
+      const result = await lovable.auth.signInWithOAuth(p, {
+        redirect_uri: window.location.origin + "/auth",
+      });
+      if (result.error) throw result.error;
+      if (result.redirected) return;
+      // The broker wrapper can resolve even when setSession returned an error.
+      // Confirm that the browser actually has a session before entering the board.
+      const { data, error } = await supabase.auth.getSession();
+      if (error) throw error;
+      if (!data.session) throw new Error(t("signInFailed"));
+      await navigate({ to: "/concert", replace: true });
+    } catch (error) {
+      showSignInError(error, t("signInFailed"));
+    } finally {
       setBusy(null);
-      return;
     }
-    if (result.redirected) return;
-    navigate({ to: "/concert", replace: true });
   }
 
   return (
@@ -111,6 +131,8 @@ function AuthPage() {
         <h1 className="mt-2 text-3xl text-foreground">{t("authTitle")}</h1>
         <p className="mt-3 text-sm text-muted-foreground">{t("inviteOnlyHelp")}</p>
         <div className="mx-auto my-6 h-px w-16 bg-gold" />
+        {busy && <p role="status" className="mb-4 text-sm text-muted-foreground">{t("accessCodeSigningIn")}</p>}
+        {signInError && <p role="alert" className="mb-4 text-sm text-destructive">{signInError}</p>}
         <div className="flex flex-col gap-3">
           <Button variant="provider" size="provider" disabled={!!busy} onClick={() => signIn("google")}>
             <GoogleLogo /> {t("continueGoogle")}

@@ -4,8 +4,8 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n";
 
 export const Route = createFileRoute("/")({
-  validateSearch: (search: Record<string, unknown>) => ({
-    id: typeof search.id === "string" ? search.id.trim() : undefined,
+  validateSearch: (search: Record<string, unknown>): { id?: string | undefined } => ({
+    id: typeof search["id"] === "string" ? search["id"].trim() : undefined,
   }),
   beforeLoad: ({ search }) => {
     if (search.id) throw redirect({ to: "/auth", search: { id: search.id } });
@@ -16,6 +16,8 @@ export const Route = createFileRoute("/")({
       { name: "description", content: "The planning space for the Alexandra Memorial Concert." },
       { property: "og:title", content: "Alexandra Memorial Concert" },
       { property: "og:description", content: "The planning space for the Alexandra Memorial Concert." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
   component: Index,

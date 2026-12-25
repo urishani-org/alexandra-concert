@@ -14,7 +14,7 @@ const KNOWN_PHONES: Record<string, string> = {
 export type ConcertInviter = {
   name: string;
   email: string;
-  phone?: string;
+  phone?: string | undefined;
 };
 
 const FALLBACK_INVITER: ConcertInviter = {
@@ -58,8 +58,8 @@ export function inviteLetter(input: {
   landingUrl: string;
   language: Lang;
   inviter: ConcertInviter;
-  accessCode?: string;
-  accessUrl?: string;
+  accessCode?: string | undefined;
+  accessUrl?: string | undefined;
 }): { subject: string; text: string; html: string } {
   const messages = input.language === "he" ? he : en;
   const roles = ASSIGNABLE_ROLES.filter((role) => input.roles.includes(role))

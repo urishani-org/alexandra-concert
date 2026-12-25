@@ -113,9 +113,9 @@ async function listAllAuthUsers() {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const users: {
     id: string;
-    email?: string;
+    email?: string | undefined;
     last_sign_in_at?: string | null;
-    app_metadata?: Record<string, unknown>;
+    app_metadata?: Record<string, unknown> | undefined;
   }[] = [];
   for (let page = 1; page <= 20; page += 1) {
     const listed = await supabaseAdmin.auth.admin.listUsers({ page, perPage: 200 });
@@ -154,7 +154,7 @@ async function ensureAccessCode(userId: string): Promise<string> {
   const current = await supabaseAdmin.auth.admin.getUserById(userId);
   if (current.error || !current.data.user) throw new Error(current.error?.message ?? "User not found.");
   const user = current.data.user;
-  const existing = readAccessCode(user.app_metadata);
+  const existing = readAccessCode(user.app_metadata as Record<string, unknown>);
   if (existing) {
     const synced = await supabaseAdmin.auth.admin.updateUserById(userId, { password: existing });
     if (synced.error) throw new Error(synced.error.message);
@@ -570,7 +570,6 @@ export const sendInvite = createServerFn({ method: "POST" })
     if (userId && !testMode && delivery.letterSent) await markAccessCodeEmailed(userId);
     return {
       status,
-      steps: [...steps, ...delivery.steps],
       ...delivery,
       useMailto: false as const,
       accessCode,

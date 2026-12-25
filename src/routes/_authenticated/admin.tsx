@@ -126,8 +126,8 @@ function InvitationPreview({
   inviter: ConcertInviter;
   testMode: boolean;
   sending: boolean;
-  accessCode?: string;
-  accessUrl?: string;
+  accessCode?: string | undefined;
+  accessUrl?: string | undefined;
   onCancel: () => void;
   onSend: () => void;
   previewLabel: string;
