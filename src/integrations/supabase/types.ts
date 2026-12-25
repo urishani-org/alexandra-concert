@@ -10,7 +10,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.18"
+    PostgrestVersion: "17.1"
   }
   public: {
     Tables: {
@@ -22,6 +22,7 @@ export type Database = {
           opening_sec: number
           start_time: string
         }
+        ComputedFields: never
         Insert: {
           changeover_sec?: number
           id?: number
@@ -44,6 +45,7 @@ export type Database = {
           email: string
           role: Database["public"]["Enums"]["app_role"]
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email: string
@@ -72,6 +74,7 @@ export type Database = {
           taught_by_alexandra: boolean
           title: string
         }
+        ComputedFields: never
         Insert: {
           announce_sec?: number
           announcement?: string
@@ -120,6 +123,7 @@ export type Database = {
           email: string | null
           id: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string
@@ -145,6 +149,7 @@ export type Database = {
           piece_id: string | null
           position: number
         }
+        ComputedFields: never
         Insert: {
           break_minutes?: number
           created_at?: string
@@ -177,6 +182,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           role: Database["public"]["Enums"]["app_role"]
